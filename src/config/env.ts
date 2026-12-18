@@ -54,7 +54,9 @@ const OriginList = z
  * - MONGODB_DB_NAME: Optional database name override (extracted from URI if not provided)
  * - MONGODB_NAME: Alternative name for MONGODB_DB_NAME (for compatibility)
  * - MONGODB_PASSWORD: Password to substitute into URI placeholder
- * - JWT_SECRET: Secret for signing backend JWT tokens
+ * - JWT_ISSUER: Issuer (iss) expected in BetterAuth JWTs
+ * - JWT_AUDIENCE: Audience (aud) expected in BetterAuth JWTs
+ * - BETTER_AUTH_JWKS_URL: URL of the BetterAuth JWKS endpoint used to verify JWTs
  * - BETTER_AUTH_SECRET: Better Auth signing/encryption secret (min 32 chars)
  * - BETTER_AUTH_URL: Public base URL of the Better Auth server
  * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
@@ -66,7 +68,9 @@ const EnvSchema = z.object({
   MONGODB_DB_NAME: z.string().min(1).optional(),
   MONGODB_NAME: z.string().min(1).optional(),
   MONGODB_PASSWORD: z.string().min(1).optional(),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  JWT_ISSUER: z.string().min(1, "JWT_ISSUER is required"),
+  JWT_AUDIENCE: z.string().min(1, "JWT_AUDIENCE is required"),
+  BETTER_AUTH_JWKS_URL: z.string().min(1, "BETTER_AUTH_JWKS_URL is required"),
   BETTER_AUTH_SECRET: z
     .string()
     .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),

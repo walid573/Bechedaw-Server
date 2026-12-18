@@ -6,6 +6,8 @@ import { env } from "./config/env";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler";
 import { success, failure } from "./shared/http/envelope";
 import { getConnectionState, isDatabaseReady } from "./config/mongoose";
+import { authenticate } from "./shared/middleware/authenticate";
+import demoRouter from "./routes/demo";
 
 export function createApp(): express.Application {
   const app = express();
@@ -81,9 +83,13 @@ export function createApp(): express.Application {
       .json(success(data, ready ? "Service healthy" : "Service degraded"));
   });
 
-  // 5. Your future API routes go here, before the 404 handler
+  // 5. API v1 routes (protected by authenticate middleware where required)
+  app.use("/api/v1", authenticate, demoRouter);
 
+  // 6. 404 handler for unmatched routes
   app.use(notFoundHandler);
+
+  // 7. Centralized error handler (must be last middleware)
   app.use(errorHandler);
 
   return app;

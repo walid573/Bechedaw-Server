@@ -20,12 +20,17 @@ bechedaw-server/
 │   ├── server.ts           # HTTP server entry point
 │   ├── config/
 │   │   ├── env.ts          # Environment validation (Zod)
+│   │   ├── auth.ts         # BetterAuth config + JWT plugin
+│   │   ├── jwt.ts          # Express-side JWT verification (JWKS + jose)
 │   │   └── mongoose.ts     # MongoDB connection with Mongoose
+│   ├── routes/
+│   │   └── demo.ts         # Demo protected route (/api/v1/me)
 │   ├── shared/
 │   │   ├── http/
 │   │   │   ├── envelope.ts   # Standardized API response format
 │   │   │   └── errors.ts     # Custom error classes
 │   │   ├── middleware/
+│   │   │   ├── authenticate.ts   # JWT verification + profile loader
 │   │   │   └── error-handler.ts  # Centralized error handling
 │   │   └── types/          # Shared type definitions
 │   └── modules/            # Feature modules (to be added in later milestones)
@@ -58,7 +63,12 @@ bun install
 2. Edit `.env` with your configuration:
    - `NODE_ENV`: `development` | `production` | `test`
    - `PORT`: Server port (default: 5000)
-   - `JWT_SECRET`: At least 32 characters (required for Phase 2+)
+   - `JWT_ISSUER`: Issuer (iss) expected in BetterAuth JWTs (e.g. `http://localhost:5000`)
+   - `JWT_AUDIENCE`: Audience (aud) expected in BetterAuth JWTs (e.g. `http://localhost:5000`)
+   - `BETTER_AUTH_JWKS_URL`: URL where BetterAuth publishes public keys (`http://localhost:5000/api/auth/jwks`)
+   - `BETTER_AUTH_SECRET`: Better Auth signing/encryption secret (min 32 chars)
+   - `BETTER_AUTH_URL`: Public base URL of the Better Auth server (e.g. `http://localhost:5000`)
+   - `CLIENT_ORIGINS`: Allowed frontend origins (comma-separated)
    - `MONGODB_URI`: MongoDB connection string (required for database connectivity)
    - `MONGODB_DB_NAME`: Optional database name override (extracted from URI if not provided)
    - `MONGODB_NAME`: Alternative name for database (for compatibility)
@@ -121,6 +131,83 @@ bun run typecheck
 | GET | `/api/health/live` | Liveness probe (process is alive) |
 | GET | `/api/health/ready` | Readiness probe (can accept requests) |
 | GET | `/api/health` | Combined health check (backward compatible) |
+
+### Authentication Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST | `/api/auth/sign-up/email` | Register with email + password |
+| POST | `/api/auth/sign-in/email` | Login with email + password |
+| POST | `/api/auth/sign-out` | Logout (clears session cookies) |
+| GET | `/api/auth/get-session` | Retrieve current session |
+| GET | `/api/auth/jwks` | Public JSON Web Key Set (for JWT verification) |
+| GET | `/api/auth/token` | Get a BetterAuth JWT (frontend) |
+
+### Protected API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/v1/me` | Demo: returns trusted marketplace profile from JWT |
+
+## JWT Authentication Flow
+
+### How JWTs Are Generated
+
+BetterAuth (with its official JWT plugin) issues JWTs:
+
+1. **Issuer**: `JWT_ISSUER` (e.g. `http://localhost:5000`)
+2. **Audience**: `JWT_AUDIENCE` (e.g. `http://localhost:5000`)
+3. **Subject**: BetterAuth user ID (`user.id`)
+4. **Expiration**: 15 minutes (`jwt.expirationTime`)
+5. **Algorithm**: EdDSA (Ed25519) asymmetric key pair
+6. **Signing key**: Managed by BetterAuth, stored in `jwks` collection
+7. **Key rotation**: Every 24 hours; old keys verifiable for 30 days
+
+The JWT payload contains only `sub`, `email`, `name`, `iat`, `exp`, `iss`, `aud` — **no role or sellerStatus**. Those come from the marketplace `users` collection (authority).
+
+### Frontend Retrieval
+
+```ts
+import { authClient, getAuthToken } from "@/lib/auth-client";
+
+// After sign-in:
+const token = await getAuthToken(); // → string | null
+```
+
+The client calls `GET /api/auth/token` (BetterAuth JWT plugin endpoint) which returns the signed token. The session cookie is also used for browser navigation; the JWT is used for protected API calls.
+
+### Express Verification
+
+```
+Authorization: Bearer <token>
+    ↓
+authenticate middleware
+    ↓
+verifyBetterAuthJwt(token)
+    ├── jose.jwtVerify against cached JWKS (signature, alg, issuer, audience, exp)
+    ├── Load marketplace profile by authUserId (sub)
+    ├── Reject if profile missing
+    ├── Reject if isBanned
+    └── Attach req.user (trusted marketplace profile)
+```
+
+JWKS is fetched once from `GET /api/auth/jwks` and cached for 5 minutes with automatic refresh on key rotation (`kid` mismatch triggers refetch).
+
+### Testing JWT Verification
+
+| Case | Expected |
+|------|----------|
+| Valid JWT + valid profile | 200 OK, `{ user: ... }` |
+| Missing Authorization header | 401 `UNAUTHENTICATED` |
+| Malformed Bearer header | 401 `UNAUTHENTICATED` |
+| Invalid signature | 401 `INVALID_SIGNATURE` |
+| Expired token | 401 `TOKEN_EXPIRED` |
+| Wrong issuer | 401 `INVALID_ISSUER` |
+| Wrong audience | 401 `INVALID_AUDIENCE` |
+| Unknown marketplace profile | 401 `UNAUTHENTICATED` |
+| Banned account | 403 `FORBIDDEN` |
+
+BetterAuth session (`/api/auth/get-session`) continues to work independently alongside JWT verification.
 
 ### Liveness Check Response
 
@@ -234,7 +321,12 @@ All errors follow a consistent format:
 |----------|----------|---------|-------------|
 | `NODE_ENV` | No | `development` | Application environment |
 | `PORT` | No | `5000` | HTTP server port |
-| `JWT_SECRET` | Yes (Phase 2+) | - | JWT signing secret (min 32 chars) |
+| `JWT_ISSUER` | Yes | - | JWT issuer (iss claim) expected in BetterAuth JWTs |
+| `JWT_AUDIENCE` | Yes | - | JWT audience (aud claim) expected in BetterAuth JWTs |
+| `BETTER_AUTH_JWKS_URL` | Yes | - | URL where BetterAuth publishes public keys |
+| `BETTER_AUTH_SECRET` | Yes | - | Better Auth signing/encryption secret (min 32 chars) |
+| `BETTER_AUTH_URL` | Yes | - | Public base URL of the Better Auth server |
+| `CLIENT_ORIGINS` | Yes | - | Allowed frontend origins (comma-separated) |
 | `MONGODB_URI` | Yes | - | MongoDB connection string |
 | `MONGODB_DB_NAME` | No | - | Database name override |
 | `MONGODB_NAME` | No | - | Alternative database name (for compatibility) |
