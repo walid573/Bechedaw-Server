@@ -7,9 +7,11 @@
     "dev": "bun run --watch src/server.ts",
     "start": "bun run src/server.ts",
     "seed:demo": "bun run src/scripts/seed-demo-users.ts",
+    "seed:categories": "bun run src/scripts/seed-categories.ts",
+    "seed:listings": "bun run src/scripts/seed-listings.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "echo \"Linting not configured yet\""
-  },
+  }
   "devDependencies": {
     "@types/bun": "latest",
     "@types/cors": "^2.8.19",

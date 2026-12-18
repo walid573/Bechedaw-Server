@@ -21,22 +21,7 @@ import {
 } from "../../config/jwt";
 import { UserProfile } from "../../models/user";
 import { failure } from "../http/envelope";
-
-/**
- * Extends Express Request with an authenticated marketplace user.
- */
-export interface AuthenticatedRequest extends Request {
-  user?: {
-    _id: string;
-    authUserId: string;
-    name: string;
-    email: string;
-    image: string | null;
-    role: string;
-    sellerStatus: string;
-    isBanned: boolean;
-  };
-}
+import { type AuthUser, type AuthenticatedRequest } from "./auth";
 
 /**
  * Middleware factory: verifies JWT and loads marketplace profile.
@@ -44,12 +29,12 @@ export interface AuthenticatedRequest extends Request {
 export function authenticate(
   req: AuthenticatedRequest,
   res: Response,
-  next: NextFunction,
+  next: NextFunction
 ): void {
   const authHeader = req.headers.authorization;
   if (!authHeader) {
     res.status(401).json(
-      failure("Missing Authorization header", "UNAUTHENTICATED"),
+      failure("Missing Authorization header", "UNAUTHENTICATED")
     );
     return;
   }
@@ -57,7 +42,7 @@ export function authenticate(
   const parts = authHeader.split(" ");
   if (parts.length !== 2 || parts[0] !== "Bearer") {
     res.status(401).json(
-      failure("Malformed Authorization header. Use: Bearer <token>", "UNAUTHENTICATED"),
+      failure("Malformed Authorization header. Use: Bearer <token>", "UNAUTHENTICATED")
     );
     return;
   }
@@ -68,26 +53,26 @@ export function authenticate(
     return;
   }
 
-  void verifyBetterAuthJwt(token).then(
-    async (payload: unknown) => {
+  void verifyBetterAuthJwt(token)
+    .then(async (payload) => {
       const verified = payload as VerifiedJwtPayload;
       const subjectId = String(verified.sub ?? "");
       // Look up the marketplace profile linked to this BetterAuth user.
       // We do NOT trust role claims inside the JWT — the users collection is authority.
       const profile = await UserProfile.findOne({
         authUserId: subjectId,
-      }).lean<{ _id: string; authUserId: string; name: string; email: string; image: string | null; role: string; sellerStatus: string; isBanned: boolean }>();
+      }).lean<AuthUser>();
 
       if (!profile) {
         res.status(401).json(
-          failure("Unknown marketplace profile", "UNAUTHENTICATED"),
+          failure("Unknown marketplace profile", "UNAUTHENTICATED")
         );
         return;
       }
 
       if (profile.isBanned) {
         res.status(403).json(
-          failure("Account is banned", "FORBIDDEN"),
+          failure("Account is banned", "FORBIDDEN")
         );
         return;
       }

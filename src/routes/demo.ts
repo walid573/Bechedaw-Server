@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from "express";
-import { verifyBetterAuthJwt } from "../config/jwt";
-import { UserProfile } from "../models/user";
-import { failure, success } from "../shared/http/envelope";
 import { env } from "../config/env";
+import { success, failure } from "../shared/http/envelope";
+import { authenticate } from "../shared/middleware/authenticate";
+import { authorize } from "../shared/middleware/authorize";
+import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller";
+import { type AuthenticatedRequest, type AuthUser } from "../shared/middleware/auth";
 
 const router = Router();
 
@@ -16,28 +18,51 @@ router.get("/jwks", async (_req: Request, res: Response) => {
 });
 
 /**
- * Demo protected route — accepts a BetterAuth JWT in the Authorization header
- * and returns the trusted marketplace profile loaded from Mongoose.
- *
- * The `authenticate` middleware runs before this handler and attaches
- * `req.user`. In production this handler is replaced by feature routes that
- * also use `authorize` for role checks.
+ * Demo protected route — requires authentication.
+ * Returns the trusted marketplace profile from JWT.
  */
-interface MarketplaceUserInfo {
-  _id: string;
-  email: string;
-  name: string;
-  role: string;
-  sellerStatus: string;
-}
-
-router.get("/me", async (req: Request, res: Response) => {
-  const user = (req as Request & { user?: MarketplaceUserInfo }).user;
+router.get("/me", authenticate, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user as AuthUser | undefined;
   if (!user) {
     res.status(401).json(failure("Not authenticated", "UNAUTHENTICATED"));
     return;
   }
   res.json(success({ user }));
+});
+
+/**
+ * Admin-only route.
+ * Tests: authorize("admin")
+ */
+router.get("/admin-only", authenticate, authorize("admin"), async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user as AuthUser | undefined;
+  res.json(success({ message: "Admin access granted", user }));
+});
+
+/**
+ * Seller or Admin route.
+ * Tests: authorize("seller", "admin")
+ */
+router.get("/seller-or-admin", authenticate, authorize("seller", "admin"), async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user as AuthUser | undefined;
+  res.json(success({ message: "Seller/Admin access granted", user }));
+});
+
+/**
+ * Approved seller only route.
+ * Tests: requireApprovedSeller
+ */
+router.get("/approved-seller-only", authenticate, requireApprovedSeller, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user as AuthUser | undefined;
+  res.json(success({ message: "Approved seller access granted", user }));
+});
+
+/**
+ * Public route (no authentication required).
+ * This must remain accessible without JWT.
+ */
+router.get("/public", async (_req: Request, res: Response) => {
+  res.json(success({ message: "Public endpoint accessible" }));
 });
 
 export default router;

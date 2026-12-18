@@ -6,7 +6,6 @@ import { env } from "./config/env";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler";
 import { success, failure } from "./shared/http/envelope";
 import { getConnectionState, isDatabaseReady } from "./config/mongoose";
-import { authenticate } from "./shared/middleware/authenticate";
 import demoRouter from "./routes/demo";
 
 export function createApp(): express.Application {
@@ -83,8 +82,9 @@ export function createApp(): express.Application {
       .json(success(data, ready ? "Service healthy" : "Service degraded"));
   });
 
-  // 5. API v1 routes (protected by authenticate middleware where required)
-  app.use("/api/v1", authenticate, demoRouter);
+  // 5. API v1 routes — authenticate is applied per-route in the router
+  //    (not globally) so public endpoints remain accessible
+  app.use("/api/v1", demoRouter);
 
   // 6. 404 handler for unmatched routes
   app.use(notFoundHandler);
