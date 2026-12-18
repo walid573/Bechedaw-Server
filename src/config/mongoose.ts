@@ -30,7 +30,7 @@ let connectionState: ConnectionState = {
  * If MONGODB_DB_NAME is provided, it replaces the database in the URI.
  * Also substitutes MONGODB_NAME and MONGODB_PASSWORD placeholders if present.
  */
-function buildConnectionUri(): string {
+export function buildConnectionUri(): string {
   let baseUri = env.MONGODB_URI;
 
   // Substitute placeholders from environment variables if present
@@ -43,6 +43,13 @@ function buildConnectionUri(): string {
   }
 
   return baseUri;
+}
+
+/**
+ * Database name used by both Mongoose and Better Auth.
+ */
+export function getDatabaseName(): string | undefined {
+  return env.MONGODB_DB_NAME || env.MONGODB_NAME;
 }
 
 /**
@@ -64,7 +71,7 @@ export async function connectToDatabase(): Promise<void> {
 
   const mongodbUri = buildConnectionUri();
   // Use MONGODB_DB_NAME as primary, fall back to MONGODB_NAME for compatibility
-  const dbName = env.MONGODB_DB_NAME || env.MONGODB_NAME;
+  const dbName = getDatabaseName();
 
   connectionState.isConnecting = true;
   connectionState.error = null;

@@ -2,19 +2,21 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { MongoClient } from "mongodb";
 import { env } from "./env";
+import { buildConnectionUri, getDatabaseName } from "./mongoose";
+import { ensureMarketplaceProfile } from "../services/user-profile";
 
-// Reuse the exact URI/database resolution your Mongoose config uses
-// (including MONGODB_DB_NAME / MONGODB_NAME / placeholder substitution).
-const resolvedMongoUri = env.MONGODB_URI;
-const mongoClient = new MongoClient(resolvedMongoUri);
-const dbName = env.MONGODB_DB_NAME || env.MONGODB_NAME;
+// Better Auth uses its own native MongoClient (separate from Mongoose), but
+// reuses the same placeholder-resolved URI and database name.
+const mongoClient = new MongoClient(buildConnectionUri());
+const dbName = getDatabaseName();
 const authDb = dbName ? mongoClient.db(dbName) : mongoClient.db();
 
 export const auth = betterAuth({
-  database: mongodbAdapter(authDb), // pass { client: mongoClient } when using a replica set/Atlas for transactions
+  appName: "Bechedaw",
+  database: mongodbAdapter(authDb),
   baseURL: env.BETTER_AUTH_URL,
   secret: env.BETTER_AUTH_SECRET,
-  trustedOrigins: env.CLIENT_ORIGINS.split(",").map((origin) => origin.trim()),
+  trustedOrigins: env.CLIENT_ORIGINS,
 
   emailAndPassword: {
     enabled: true,
@@ -38,6 +40,14 @@ export const auth = betterAuth({
         before: async (user) => ({
           data: { ...user, role: "user" },
         }),
+        after: async (user) => {
+          await ensureMarketplaceProfile(user);
+        },
+      },
+      update: {
+        after: async (user) => {
+          await ensureMarketplaceProfile(user);
+        },
       },
     },
   },

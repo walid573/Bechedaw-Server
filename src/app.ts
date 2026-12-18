@@ -15,7 +15,7 @@ export function createApp(): express.Application {
   // 1. CORS first (credentials: true requires explicit origins, not "*")
   app.use(
     cors({
-      origin: env.CLIENT_ORIGINS.split(",").map((o) => o.trim()),
+      origin: env.CLIENT_ORIGINS,
       credentials: true,
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
       allowedHeaders: ["Content-Type", "Authorization"],

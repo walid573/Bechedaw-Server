@@ -6,6 +6,46 @@
 
 import { z } from "zod";
 
+const HttpUrl = z.url({ protocol: /^https?$/ });
+
+/**
+ * Comma-separated list of http(s) origins (scheme + host + optional port, no path).
+ * Parsed into a string array so CORS and Better Auth share the same normalized list.
+ */
+const OriginList = z
+  .string()
+  .min(1, "CLIENT_ORIGINS is required")
+  .transform((value, ctx) => {
+    const origins = value
+      .split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+
+    if (origins.length === 0) {
+      ctx.addIssue({ code: "custom", message: "CLIENT_ORIGINS must contain at least one origin" });
+      return z.NEVER;
+    }
+
+    for (const origin of origins) {
+      if (!HttpUrl.safeParse(origin).success) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Invalid origin "${origin}" (expected http://host[:port] or https://host[:port])`,
+        });
+        return z.NEVER;
+      }
+      if (new URL(origin).origin !== origin) {
+        ctx.addIssue({
+          code: "custom",
+          message: `Origin "${origin}" must not include a path, query, or trailing slash`,
+        });
+        return z.NEVER;
+      }
+    }
+
+    return origins;
+  });
+
 /**
  * Schema for required environment variables.
  * - NODE_ENV: Application environment (development, production, test)
@@ -15,6 +55,9 @@ import { z } from "zod";
  * - MONGODB_NAME: Alternative name for MONGODB_DB_NAME (for compatibility)
  * - MONGODB_PASSWORD: Password to substitute into URI placeholder
  * - JWT_SECRET: Secret for signing backend JWT tokens
+ * - BETTER_AUTH_SECRET: Better Auth signing/encryption secret (min 32 chars)
+ * - BETTER_AUTH_URL: Public base URL of the Better Auth server
+ * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
  */
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
@@ -24,9 +67,11 @@ const EnvSchema = z.object({
   MONGODB_NAME: z.string().min(1).optional(),
   MONGODB_PASSWORD: z.string().min(1).optional(),
   JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
-  BETTER_AUTH_SECRET: z.string().min(32),
-BETTER_AUTH_URL: z.string().url(),
-CLIENT_ORIGINS: z.string().min(1),
+  BETTER_AUTH_SECRET: z
+    .string()
+    .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
+  BETTER_AUTH_URL: HttpUrl,
+  CLIENT_ORIGINS: OriginList,
 });
 
 /**
@@ -36,7 +81,7 @@ CLIENT_ORIGINS: z.string().min(1),
 const parsed = EnvSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  console.error("❌ Invalid environment variables:");
+  console.error("Invalid environment variables:");
   for (const issue of parsed.error.issues) {
     console.error(`  - ${issue.path.join(".")}: ${issue.message}`);
   }
@@ -48,5 +93,4 @@ export const env = parsed.data;
 /**
  * Type-safe access to validated environment variables.
  * Usage: import { env } from "@/config/env";
- *        const port = env.PORT;
  */
