@@ -1,0 +1,529 @@
+import { Types } from "mongoose";
+import { Category } from "../models/category";
+import { Listing, type ListingDocument } from "../models/listing";
+import { Order, type OrderDocument, type OrderStatus } from "../models/order";
+import { UserProfile, type SellerStatus } from "../models/user";
+import { NotFoundError } from "../shared/http/errors";
+import { type AuthUser } from "../shared/middleware/auth";
+
+const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
+const AVATAR_PLACEHOLDER = "/avatar-demo.svg";
+const MONTH_LABELS: readonly string[] = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+export type ListingCondition = ListingDocument["condition"];
+export type ListingStatus = ListingDocument["status"];
+
+export interface SellerProfilePayload {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  /** City stored on the profile, e.g. "Dhaka" (empty when not set). */
+  city: string;
+  /** Display location, e.g. "Dhaka, BD" or "Bangladesh". */
+  location: string;
+  bio: string;
+  avatar: string;
+  /** ISO-8601 timestamp of when the marketplace profile was created. */
+  memberSince: string;
+  sellerStatus: SellerStatus;
+  accountStatus: "active" | "banned";
+  language: "en" | "bn";
+  currency: "BDT" | "USD";
+}
+
+export interface SellerProfileUpdateInput {
+  name?: string;
+  phone?: string;
+  city?: string;
+  bio?: string;
+  language?: "en" | "bn";
+  currency?: "BDT" | "USD";
+  /** Empty string removes the custom avatar (falls back to the placeholder). */
+  image?: string;
+}
+
+export interface SellerKpiPayload {
+  id: "total" | "active" | "pending" | "sold";
+  label: string;
+  value: number;
+  icon: "listings" | "active" | "pending" | "sold";
+}
+
+export interface SellerDashboardPayload {
+  profile: SellerProfilePayload;
+  kpis: SellerKpiPayload[];
+  salesOverview: {
+    currency: "BDT";
+    isSampleData: boolean;
+    points: Array<{ month: string; revenue: number }>;
+  };
+  recentOrders: Array<{
+    id: string;
+    orderNumber: string;
+    itemTitle: string;
+    amount: number;
+    currency: "BDT";
+    status: OrderStatus;
+    placedAt: string;
+  }>;
+  recentListings: Array<{
+    id: string;
+    title: string;
+    price: number;
+    currency: "BDT";
+    status: ListingStatus;
+    image: string;
+    imageAlt: string;
+  }>;
+}
+
+export interface SellerListingPayload {
+  id: string;
+  publicId: string | null;
+  title: string;
+  category: string;
+  condition: ListingCondition;
+  price: number;
+  currency: "BDT";
+  status: ListingStatus;
+  image: string;
+  imageAlt: string;
+  location: string | null;
+  createdAt: string;
+  rejectionReason: string | null;
+}
+
+export interface SellerListingsPayload {
+  profile: SellerProfilePayload;
+  listings: SellerListingPayload[];
+}
+
+export interface SellerOrderPayload {
+  id: string;
+  orderNumber: string;
+  status: OrderStatus;
+  amount: number;
+  currency: "BDT";
+  placedAt: string;
+  paidAt: string | null;
+  deliveredAt: string | null;
+  cancelledAt: string | null;
+  listing: {
+    id: string;
+    title: string;
+    category: string | null;
+    image: string;
+    imageAlt: string;
+    /** Public `/listing/[id]` slug while the listing is live; otherwise null. */
+    publicId: string | null;
+  };
+  buyer: {
+    id: string;
+    name: string;
+  };
+}
+
+export interface SellerOrdersPayload {
+  profile: SellerProfilePayload;
+  orders: SellerOrderPayload[];
+}
+
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasNext: boolean;
+}
+
+function buildPaginationMeta(page: number, limit: number, total: number): PaginationMeta {
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  return { page, limit, total, totalPages, hasNext: page < totalPages };
+}
+
+function toIso(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function primaryImage(images: string[] | undefined): string {
+  const first = images?.find((image) => typeof image === "string" && image.trim().length > 0);
+  return first ?? LISTING_PLACEHOLDER_IMAGE;
+}
+
+function uniqueIds(ids: Types.ObjectId[]): Types.ObjectId[] {
+  const seen = new Set<string>();
+  const unique: Types.ObjectId[] = [];
+  for (const id of ids) {
+    const key = String(id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(id);
+  }
+  return unique;
+}
+
+interface ProfileDoc {
+  name?: string
+  email?: string
+  phone?: string
+  city?: string
+  bio?: string
+  image?: string | null
+  sellerStatus?: SellerStatus
+  isBanned?: boolean
+  language?: "en" | "bn"
+  currency?: "BDT" | "USD"
+  createdAt?: Date | string
+}
+
+/**
+ * Public seller profile derived from the marketplace `users` document.
+ * Falls back to the latest listing's location when the seller has not set a
+ * city on their profile yet.
+ */
+export async function buildSellerProfile(user: AuthUser): Promise<SellerProfilePayload> {
+  const [profileDoc, locationDoc] = await Promise.all([
+    UserProfile.findById(user._id)
+      .select("name email phone city bio image sellerStatus isBanned language currency createdAt")
+      .lean<ProfileDoc>(),
+    Listing.findOne({ sellerId: user._id, location: { $nin: [null, ""] } })
+      .sort({ createdAt: -1 })
+      .select("location")
+      .lean<{ location?: string | null }>(),
+  ]);
+
+  const city = profileDoc?.city?.trim() || "";
+  const listingCity = locationDoc?.location?.trim();
+  const location = city
+    ? `${city}, BD`
+    : listingCity
+      ? `${listingCity}, BD`
+      : "Bangladesh";
+
+  const memberSinceDate = profileDoc?.createdAt ? new Date(profileDoc.createdAt) : null;
+  const memberSince =
+    memberSinceDate && !Number.isNaN(memberSinceDate.getTime())
+      ? memberSinceDate.toISOString()
+      : new Date().toISOString();
+
+  return {
+    id: user._id,
+    name: profileDoc?.name?.trim() || user.name,
+    email: profileDoc?.email ?? user.email,
+    phone: profileDoc?.phone ?? "",
+    city,
+    location,
+    bio: profileDoc?.bio ?? "",
+    avatar: profileDoc?.image?.trim() || AVATAR_PLACEHOLDER,
+    memberSince,
+    sellerStatus: profileDoc?.sellerStatus ?? user.sellerStatus,
+    accountStatus: profileDoc?.isBanned ? "banned" : "active",
+    language: profileDoc?.language ?? "en",
+    currency: profileDoc?.currency ?? "BDT",
+  };
+}
+
+/**
+ * Updates the signed-in seller's editable profile fields in the marketplace
+ * `users` collection and returns the refreshed profile payload.
+ */
+export async function updateSellerProfile(
+  user: AuthUser,
+  input: SellerProfileUpdateInput,
+): Promise<SellerProfilePayload> {
+  const update: Record<string, unknown> = {};
+
+  if (input.name !== undefined) update.name = input.name.trim();
+  if (input.phone !== undefined) update.phone = input.phone.trim();
+  if (input.city !== undefined) update.city = input.city.trim();
+  if (input.bio !== undefined) update.bio = input.bio.trim();
+  if (input.language !== undefined) update.language = input.language;
+  if (input.currency !== undefined) update.currency = input.currency;
+  if (input.image !== undefined) update.image = input.image.trim() || null;
+
+  const updated = await UserProfile.findByIdAndUpdate(
+    user._id,
+    { $set: update },
+    { new: true, runValidators: true },
+  ).lean<ProfileDoc | null>();
+
+  if (!updated) throw new NotFoundError("Seller profile", user._id);
+
+  return buildSellerProfile(user);
+}
+
+function monthKey(year: number, monthIndex: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+
+/** Last six calendar months (oldest first) as `{ key, label }` buckets. */
+function buildMonthBuckets(now: Date): Array<{ key: string; label: string }> {
+  return Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5 + index, 1));
+    return {
+      key: monthKey(date.getUTCFullYear(), date.getUTCMonth()),
+      label: MONTH_LABELS[date.getUTCMonth()] ?? "",
+    };
+  });
+}
+
+/**
+ * Seller dashboard summary for `GET /sellers/me/dashboard`.
+ * KPIs, revenue chart, recent orders and recent listings are all computed
+ * from the `listings` and `orders` collections.
+ */
+export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboardPayload> {
+  const sellerId = new Types.ObjectId(user._id);
+  const now = new Date();
+  const monthBuckets = buildMonthBuckets(now);
+  const windowStart = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1),
+  );
+
+  const [
+    profile,
+    totalListings,
+    activeListings,
+    pendingListings,
+    soldListings,
+    recentOrderDocs,
+    recentListingDocs,
+    revenueRows,
+  ] = await Promise.all([
+    buildSellerProfile(user),
+    Listing.countDocuments({ sellerId }),
+    Listing.countDocuments({ sellerId, status: "active" }),
+    Listing.countDocuments({ sellerId, status: "pending" }),
+    Listing.countDocuments({ sellerId, status: "sold" }),
+    Order.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
+    Listing.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
+    Order.aggregate<{ _id: string; revenue: number }>([
+      { $match: { sellerId, status: { $in: ["paid", "delivered"] } } },
+      { $addFields: { revenueAt: { $ifNull: ["$paidAt", "$createdAt"] } } },
+      { $match: { revenueAt: { $gte: windowStart } } },
+      {
+        $group: {
+          _id: {
+            $dateToString: { format: "%Y-%m", date: "$revenueAt" },
+          },
+          revenue: { $sum: "$amount" },
+        },
+      },
+    ]),
+  ]);
+
+  const revenueByMonth = new Map(revenueRows.map((row) => [row._id, row.revenue]));
+
+  const orderListingDocs = await Listing.find({
+    _id: { $in: uniqueIds(recentOrderDocs.map((order) => order.listingId)) },
+  })
+    .select("title")
+    .lean<Array<{ _id: Types.ObjectId; title: string }>>();
+  const listingTitleById = new Map(
+    orderListingDocs.map((listing) => [String(listing._id), listing.title]),
+  );
+
+  const recentOrders = recentOrderDocs.map((order) => ({
+    id: String(order._id),
+    orderNumber: order.orderNumber,
+    itemTitle: listingTitleById.get(String(order.listingId)) ?? "Listing unavailable",
+    amount: order.amount,
+    currency: "BDT" as const,
+    status: order.status,
+    placedAt:
+      order.createdAt instanceof Date
+        ? order.createdAt.toISOString()
+        : new Date(order.createdAt).toISOString(),
+  }));
+
+  const recentListings = recentListingDocs.map((listing) => ({
+    id: String(listing._id),
+    title: listing.title,
+    price: listing.price,
+    currency: "BDT" as const,
+    status: listing.status,
+    image: primaryImage(listing.images),
+    imageAlt: listing.title,
+  }));
+
+  return {
+    profile,
+    kpis: [
+      { id: "total", label: "Total Listings", value: totalListings, icon: "listings" },
+      { id: "active", label: "Active", value: activeListings, icon: "active" },
+      { id: "pending", label: "Pending", value: pendingListings, icon: "pending" },
+      { id: "sold", label: "Sold", value: soldListings, icon: "sold" },
+    ],
+    salesOverview: {
+      currency: "BDT",
+      isSampleData: false,
+      points: monthBuckets.map((bucket) => ({
+        month: bucket.label,
+        revenue: revenueByMonth.get(bucket.key) ?? 0,
+      })),
+    },
+    recentOrders,
+    recentListings,
+  };
+}
+
+/**
+ * Seller-owned listings for `GET /sellers/me/listings`.
+ * Includes pending / rejected / sold rows that never appear publicly.
+ */
+export async function getSellerListings(
+  user: AuthUser,
+  options: { status?: ListingStatus; page: number; limit: number },
+): Promise<{ data: SellerListingsPayload; meta: PaginationMeta }> {
+  const sellerId = new Types.ObjectId(user._id);
+  const filter: Record<string, unknown> = { sellerId };
+  if (options.status) filter.status = options.status;
+
+  const skip = (options.page - 1) * options.limit;
+  const [profile, total, docs] = await Promise.all([
+    buildSellerProfile(user),
+    Listing.countDocuments(filter),
+    Listing.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(options.limit)
+      .lean(),
+  ]);
+
+  const categoryDocs = await Category.find({
+    _id: { $in: uniqueIds(docs.map((listing) => listing.categoryId)) },
+  })
+    .select("name")
+    .lean<Array<{ _id: Types.ObjectId; name: string }>>();
+  const categoryNameById = new Map(
+    categoryDocs.map((category) => [String(category._id), category.name]),
+  );
+
+  const listings: SellerListingPayload[] = docs.map((listing) => ({
+    id: String(listing._id),
+    publicId: listing.status === "active" ? String(listing._id) : null,
+    title: listing.title,
+    category: categoryNameById.get(String(listing.categoryId)) ?? "Uncategorised",
+    condition: listing.condition,
+    price: listing.price,
+    currency: "BDT",
+    status: listing.status,
+    image: primaryImage(listing.images),
+    imageAlt: listing.title,
+    location: listing.location ?? null,
+    createdAt:
+      listing.createdAt instanceof Date
+        ? listing.createdAt.toISOString()
+        : new Date(listing.createdAt).toISOString(),
+    rejectionReason:
+      listing.status === "rejected"
+        ? (listing.rejectionReason ?? "Not approved by admin")
+        : null,
+  }));
+
+  return {
+    data: { profile, listings },
+    meta: buildPaginationMeta(options.page, options.limit, total),
+  };
+}
+
+/**
+ * Orders placed on the seller's listings for `GET /sellers/me/orders`.
+ * Includes every status (pending / paid / delivered / failed / cancelled).
+ */
+export async function getSellerOrders(
+  user: AuthUser,
+  options: { status?: OrderStatus; page: number; limit: number },
+): Promise<{ data: SellerOrdersPayload; meta: PaginationMeta }> {
+  const sellerId = new Types.ObjectId(user._id);
+  const filter: Record<string, unknown> = { sellerId };
+  if (options.status) filter.status = options.status;
+
+  const skip = (options.page - 1) * options.limit;
+  const [profile, total, docs] = await Promise.all([
+    buildSellerProfile(user),
+    Order.countDocuments(filter),
+    Order.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(options.limit)
+      .lean(),
+  ]);
+
+  const listingDocs = await Listing.find({
+    _id: { $in: uniqueIds(docs.map((order) => order.listingId)) },
+  })
+    .select("title status categoryId images")
+    .lean();
+  const buyerDocs = await UserProfile.find({
+    _id: { $in: uniqueIds(docs.map((order) => order.buyerId)) },
+  })
+    .select("name")
+    .lean<Array<{ _id: Types.ObjectId; name: string }>>();
+  const categoryDocs = await Category.find({
+    _id: { $in: uniqueIds(listingDocs.map((listing) => listing.categoryId)) },
+  })
+    .select("name")
+    .lean<Array<{ _id: Types.ObjectId; name: string }>>();
+
+  const listingById = new Map(listingDocs.map((listing) => [String(listing._id), listing]));
+  const buyerNameById = new Map(buyerDocs.map((buyer) => [String(buyer._id), buyer.name]));
+  const categoryNameById = new Map(
+    categoryDocs.map((category) => [String(category._id), category.name]),
+  );
+
+  const orders: SellerOrderPayload[] = docs.map((order: OrderDocument) => {
+    const listing = listingById.get(String(order.listingId));
+    const categoryName = listing
+      ? (categoryNameById.get(String(listing.categoryId)) ?? null)
+      : null;
+
+    return {
+      id: String(order._id),
+      orderNumber: order.orderNumber,
+      status: order.status,
+      amount: order.amount,
+      currency: "BDT",
+      placedAt:
+        order.createdAt instanceof Date
+          ? order.createdAt.toISOString()
+          : new Date(order.createdAt).toISOString(),
+      paidAt: toIso(order.paidAt),
+      deliveredAt: toIso(order.deliveredAt),
+      cancelledAt: toIso(order.cancelledAt),
+      listing: {
+        id: listing ? String(listing._id) : String(order.listingId),
+        title: listing?.title ?? "Listing unavailable",
+        category: categoryName,
+        image: listing ? primaryImage(listing.images) : LISTING_PLACEHOLDER_IMAGE,
+        imageAlt: listing?.title ?? "Listing unavailable",
+        publicId: listing?.status === "active" ? String(listing._id) : null,
+      },
+      buyer: {
+        id: String(order.buyerId),
+        name: buyerNameById.get(String(order.buyerId)) ?? "Bechedaw buyer",
+      },
+    };
+  });
+
+  return {
+    data: { profile, orders },
+    meta: buildPaginationMeta(options.page, options.limit, total),
+  };
+}

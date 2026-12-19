@@ -1,5 +1,7 @@
 import express from "express";
 import cors from "cors";
+import path from "node:path";
+import { mkdirSync } from "node:fs";
 import { toNodeHandler } from "better-auth/node";
 import { auth } from "./config/auth";
 import { env } from "./config/env";
@@ -7,6 +9,12 @@ import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler
 import { success, failure } from "./shared/http/envelope";
 import { getConnectionState, isDatabaseReady } from "./config/mongoose";
 import demoRouter from "./routes/demo";
+import categoryRouter from "./routes/category";
+import listingRouter from "./routes/listing";
+import sellerRouter from "./routes/seller";
+import orderRouter from "./routes/order";
+import uploadRouter from "./routes/upload";
+import adminListingRouter from "./routes/admin-listing";
 
 export function createApp(): express.Application {
   const app = express();
@@ -30,6 +38,11 @@ export function createApp(): express.Application {
   // 3. Body parsers AFTER auth
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
+
+  // Uploaded seller avatars are served from disk under /api/uploads.
+  const uploadRoot = path.join(process.cwd(), "public", "uploads");
+  mkdirSync(path.join(uploadRoot, "avatars"), { recursive: true });
+  app.use("/api/uploads", express.static(uploadRoot, { maxAge: "1h" }));
 
   // 4. Health routes (unchanged)
   app.get("/api/health/live", (_req, res) => {
@@ -82,9 +95,14 @@ export function createApp(): express.Application {
       .json(success(data, ready ? "Service healthy" : "Service degraded"));
   });
 
-  // 5. API v1 routes — authenticate is applied per-route in the router
+  // 5. API v1 routes — authenticate is applied per-route in the routers
   //    (not globally) so public endpoints remain accessible
-  app.use("/api/v1", demoRouter);
+  app.use("/api/v1/categories", categoryRouter);
+  app.use("/api/v1/listings", listingRouter);
+  app.use("/api/v1/sellers/me", sellerRouter);
+  app.use("/api/v1/orders", orderRouter);
+  app.use("/api/v1/uploads", uploadRouter);
+  app.use("/api/v1/admin/listings", adminListingRouter);
 
   // 6. 404 handler for unmatched routes
   app.use(notFoundHandler);

@@ -24,6 +24,15 @@ const userSchema = new Schema(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     image: { type: String, default: null },
+    /** Seller contact number shown on the seller profile page. */
+    phone: { type: String, default: "", trim: true },
+    /** Seller city, e.g. "Dhaka". Rendered as "Dhaka, BD" in profile payloads. */
+    city: { type: String, default: "", trim: true },
+    /** Short seller bio shown on the seller profile page. */
+    bio: { type: String, default: "", trim: true, maxlength: 300 },
+    /** Display language and currency for the seller's marketplace account. */
+    language: { type: String, enum: ["en", "bn"], default: "en" },
+    currency: { type: String, enum: ["BDT", "USD"], default: "BDT" },
     role: { type: String, enum: USER_ROLES, default: "user", index: true },
     sellerStatus: { type: String, enum: SELLER_STATUSES, default: "none", index: true },
     isBanned: { type: Boolean, default: false },
@@ -41,6 +50,11 @@ export interface MarketplaceUser {
   name: string;
   email: string;
   image: string | null;
+  phone: string;
+  city: string;
+  bio: string;
+  language: "en" | "bn";
+  currency: "BDT" | "USD";
   role: UserRole;
   sellerStatus: SellerStatus;
   isBanned: boolean;

@@ -1,4 +1,5 @@
 import { Listing } from "../models/listing";
+import { Category } from "../models/category";
 import { UserProfile } from "../models/user";
 
 // Assume these user IDs exist from previous seeding
@@ -54,7 +55,7 @@ async function seedListings() {
   const categorySlugToId = categories.reduce((acc, { slug, id }) => {
     if (id) acc[slug] = id;
     return acc;
-  }, {} as Record<string, string>);
+  }, {} as Record<string, unknown>);
 
   await Promise.all(
     LISTINGS.map(async (listingData) => {

@@ -1,0 +1,113 @@
+import { Router, type Request, type Response, type NextFunction } from "express";
+import { z } from "zod";
+import { Types } from "mongoose";
+
+import { authenticate } from "../shared/middleware/authenticate";
+import { authorize } from "../shared/middleware/authorize";
+import { validate } from "../shared/middleware/validate";
+import { asyncHandler } from "../shared/middleware/error-handler";
+import { success } from "../shared/http/envelope";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
+import {
+  listPendingListings,
+  approveListing,
+  rejectListing,
+} from "../services/admin-listing";
+
+const router = Router();
+
+// Every endpoint under /api/v1/admin/listings requires an admin account.
+// Deliberately NOT requireApprovedSeller — admin moderation is role-gated.
+router.use(authenticate, authorize("admin"));
+
+/* ------------------------------------------------------------------ */
+/* Schemas                                                             */
+/* ------------------------------------------------------------------ */
+
+const objectIdString = z
+  .string()
+  .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
+
+const pendingQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(12),
+});
+
+const listingIdParamsSchema = z.object({ id: objectIdString });
+
+// Approve takes no request fields at all — approval metadata is server-derived.
+const approveBodySchema = z.object({}).strict();
+
+// Reject accepts only `reason`; server-managed moderation fields are rejected.
+const rejectBodySchema = z
+  .object({
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+/** Treat a missing request body as `{}` so strict empty-body validation works. */
+function normalizeEmptyBody(req: Request, _res: Response, next: NextFunction): void {
+  if (req.body === undefined || req.body === null) {
+    req.body = {};
+  }
+  next();
+}
+
+/** Authenticated admin attached by `authenticate`. */
+function adminUser(req: Request): AuthUser {
+  return (req as AuthenticatedRequest).user as AuthUser;
+}
+
+/* ------------------------------------------------------------------ */
+/* GET /api/v1/admin/listings/pending — moderation queue               */
+/* ------------------------------------------------------------------ */
+
+router.get(
+  "/pending",
+  validate({ query: pendingQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { page, limit } = req.validatedQuery as z.infer<typeof pendingQuerySchema>;
+    const { data, meta } = await listPendingListings(page, limit);
+
+    res.json(success(data, "Pending listings loaded", { ...meta }));
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* PATCH /api/v1/admin/listings/:id/approve — pending → active         */
+/* ------------------------------------------------------------------ */
+
+router.patch(
+  "/:id/approve",
+  normalizeEmptyBody,
+  validate({ params: listingIdParamsSchema, body: approveBodySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const admin = adminUser(req);
+    const { id } = req.validatedParams as z.infer<typeof listingIdParamsSchema>;
+
+    const listing = await approveListing(id, admin._id);
+    res.json(success(listing, "Listing approved successfully"));
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* PATCH /api/v1/admin/listings/:id/reject — pending → rejected        */
+/* ------------------------------------------------------------------ */
+
+router.patch(
+  "/:id/reject",
+  validate({ params: listingIdParamsSchema, body: rejectBodySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.validatedParams as z.infer<typeof listingIdParamsSchema>;
+    const { reason } = req.validatedBody as z.infer<typeof rejectBodySchema>;
+
+    const listing = await rejectListing(id, reason);
+    res.json(success(listing, "Listing rejected successfully"));
+  }),
+);
+
+export default router;

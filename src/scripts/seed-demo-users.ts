@@ -51,7 +51,12 @@ async function seedDemoUsers(): Promise<void> {
       }
 
       // `role` is input:false on Better Auth, so demo roles are assigned here.
-      await authUsers.updateOne({ email: account.email }, { $set: { role: account.role } });
+      // Demo accounts are treated as verified so the profile page can show a
+      // real, session-backed "Verified" state.
+      await authUsers.updateOne(
+        { email: account.email },
+        { $set: { role: account.role, emailVerified: true } },
+      );
 
       await UserProfile.findOneAndUpdate(
         { authUserId },
@@ -63,6 +68,15 @@ async function seedDemoUsers(): Promise<void> {
             role: account.role,
             sellerStatus: sellerStatusFor(account.role),
             isBanned: false,
+            language: "en",
+            currency: "BDT",
+            ...(account.role === "seller"
+              ? {
+                  phone: "+880 1712-345678",
+                  city: "Dhaka",
+                  bio: "Curating quality pre-loved electronics, books and home goods from Dhaka.",
+                }
+              : { phone: "", city: "", bio: "" }),
           },
         },
         { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
