@@ -1,0 +1,198 @@
+import { Router, type Response } from "express";
+import { Types } from "mongoose";
+import { z } from "zod";
+import { Listing } from "../models/listing";
+import { Order } from "../models/order";
+import { Review } from "../models/review";
+import { UserProfile } from "../models/user";
+import { success } from "../shared/http/envelope";
+import {
+  ConflictError,
+  NotDeliveredError,
+  NotFoundError,
+} from "../shared/http/errors";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
+import { authenticate } from "../shared/middleware/authenticate";
+import { asyncHandler } from "../shared/middleware/error-handler";
+import { validate } from "../shared/middleware/validate";
+
+const router = Router();
+router.use(authenticate);
+
+const objectIdString = z
+  .string()
+  .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
+
+const createReviewSchema = z
+  .object({
+    orderId: objectIdString,
+    rating: z.number().int().min(1).max(5),
+    comment: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+const reviewIdParamSchema = z.object({ id: objectIdString });
+
+// GET /api/v1/reviews/me — caller's submitted reviews + delivered orders eligible for review
+router.get(
+  "/me",
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const reviewerId = new Types.ObjectId(user._id);
+
+    const [reviews, deliveredOrders] = await Promise.all([
+      Review.find({ reviewerId }).sort({ createdAt: -1 }).lean(),
+      Order.find({ buyerId: reviewerId, status: "delivered" })
+        .sort({ deliveredAt: -1, createdAt: -1 })
+        .lean(),
+    ]);
+
+    const reviewedOrderIds = new Set(reviews.map((r) => String(r.orderId)));
+    const pendingOrders = deliveredOrders.filter(
+      (o) => !reviewedOrderIds.has(String(o._id)),
+    );
+
+    const listingIds = [
+      ...reviews.map((r) => r.listingId),
+      ...pendingOrders.map((o) => o.listingId),
+    ];
+    const sellerIds = [
+      ...reviews.map((r) => r.sellerId),
+      ...pendingOrders.map((o) => o.sellerId),
+    ];
+
+    const [listings, sellers] = await Promise.all([
+      Listing.find({ _id: { $in: listingIds } })
+        .select("title images")
+        .lean(),
+      UserProfile.find({ _id: { $in: sellerIds } })
+        .select("name")
+        .lean<Array<{ _id: Types.ObjectId; name: string }>>(),
+    ]);
+
+    const listingMap = new Map(listings.map((l) => [String(l._id), l]));
+    const sellerMap = new Map(sellers.map((s) => [String(s._id), s.name]));
+
+    const submitted = reviews.map((r) => {
+      const listing = listingMap.get(String(r.listingId));
+      return {
+        id: String(r._id),
+        orderId: String(r.orderId),
+        listingId: String(r.listingId),
+        listingTitle: listing?.title ?? "Listing unavailable",
+        listingImage:
+          listing && Array.isArray(listing.images) && listing.images[0]
+            ? listing.images[0]
+            : "/listing-placeholder.svg",
+        sellerName: sellerMap.get(String(r.sellerId)) ?? "Bechedaw seller",
+        rating: r.rating,
+        comment: r.comment,
+        createdAt: r.createdAt.toISOString(),
+      };
+    });
+
+    const eligibleOrders = pendingOrders.map((o) => {
+      const listing = listingMap.get(String(o.listingId));
+      return {
+        orderId: String(o._id),
+        orderNumber: o.orderNumber,
+        listingId: String(o.listingId),
+        listingTitle: listing?.title ?? "Listing unavailable",
+        listingImage:
+          listing && Array.isArray(listing.images) && listing.images[0]
+            ? listing.images[0]
+            : "/listing-placeholder.svg",
+        sellerName: sellerMap.get(String(o.sellerId)) ?? "Bechedaw seller",
+        deliveredAt: o.deliveredAt ? o.deliveredAt.toISOString() : null,
+      };
+    });
+
+    res.json(
+      success(
+        { reviews: submitted, eligibleOrders },
+        "Buyer reviews loaded",
+      ),
+    );
+  }),
+);
+
+// POST /api/v1/reviews — buyer reviews a delivered order (one review per order)
+router.post(
+  "/",
+  validate({ body: createReviewSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const { orderId, rating, comment } = req.validatedBody as z.infer<
+      typeof createReviewSchema
+    >;
+
+    const order = await Order.findById(orderId).lean();
+    if (!order || String(order.buyerId) !== user._id) {
+      throw new NotFoundError("Order");
+    }
+
+    if (order.status !== "delivered") {
+      throw new NotDeliveredError(
+        "Only delivered orders can be reviewed",
+      );
+    }
+
+    try {
+      const created = await Review.create({
+        orderId: order._id,
+        listingId: order.listingId,
+        reviewerId: new Types.ObjectId(user._id),
+        sellerId: order.sellerId,
+        rating,
+        comment: comment ?? "",
+      });
+
+      res.status(201).json(
+        success(
+          {
+            id: String(created._id),
+            orderId: String(created.orderId),
+            listingId: String(created.listingId),
+            rating: created.rating,
+            comment: created.comment,
+            createdAt: created.createdAt.toISOString(),
+          },
+          "Review submitted successfully",
+        ),
+      );
+    } catch (error) {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        (error as { code?: unknown }).code === 11000
+      ) {
+        throw new ConflictError("You have already reviewed this order");
+      }
+      throw error;
+    }
+  }),
+);
+
+// DELETE /api/v1/reviews/:id — owner deletes own review
+router.delete(
+  "/:id",
+  validate({ params: reviewIdParamSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const { id } = req.validatedParams as z.infer<typeof reviewIdParamSchema>;
+
+    const deleted = await Review.findOneAndDelete({
+      _id: id,
+      reviewerId: new Types.ObjectId(user._id),
+    }).lean();
+
+    if (!deleted) {
+      throw new NotFoundError("Review");
+    }
+
+    res.json(success({ id }, "Review deleted"));
+  }),
+);
+
+export default router;

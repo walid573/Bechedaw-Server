@@ -4,7 +4,6 @@ import { ProviderError } from "../shared/http/errors";
 
 export interface CheckoutSessionParams {
   mode: "payment";
-  payment_method_types: ["card"];
   line_items: Array<{
     price_data: {
       currency: string;
@@ -41,6 +40,29 @@ export interface StripeGateway {
 
 let cachedClient: Stripe | null = null;
 let gatewayOverride: StripeGateway | null = null;
+let webhookSecretOverride: string | null = null;
+
+/**
+ * Verifies a Stripe webhook signature against the exact raw request body
+ * using `constructEventAsync` (Web Crypto API, compatible with Bun).
+ */
+export async function constructStripeWebhookEvent(
+  rawBody: Buffer | string,
+  signature: string,
+): Promise<Stripe.Event> {
+  const secret = webhookSecretOverride ?? env.STRIPE_WEBHOOK_SECRET;
+  if (!secret) {
+    throw new ProviderError(
+      "Stripe webhook verification is not configured (missing STRIPE_WEBHOOK_SECRET)",
+    );
+  }
+  return Stripe.webhooks.constructEventAsync(rawBody, signature, secret);
+}
+
+/** Test-only hook to set a test `whsec_...` secret for signed webhook tests. */
+export function setStripeWebhookSecretForTesting(secret: string | null): void {
+  webhookSecretOverride = secret;
+}
 
 /**
  * Returns the configured Stripe SDK client (strictly test mode).
@@ -70,8 +92,8 @@ export function getStripeCheckoutUrls(): { successUrl: string; cancelUrl: string
   return {
     successUrl:
       env.STRIPE_SUCCESS_URL ??
-      `${defaultOrigin}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancelUrl: env.STRIPE_CANCEL_URL ?? `${defaultOrigin}/payment/cancel`,
+      `${defaultOrigin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancelUrl: env.STRIPE_CANCEL_URL ?? `${defaultOrigin}/checkout/cancel`,
   };
 }
 

@@ -284,6 +284,68 @@ export async function createOrder(
 /* Buyer order listing                                                 */
 /* ------------------------------------------------------------------ */
 
+export interface BuyerOrderSummary {
+  totalOrders: number;
+  pendingOrders: number;
+  paidOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
+  failedOrders: number;
+  totalSpent: number;
+}
+
+/** Authoritative aggregation summary of all orders placed by `buyerId`. */
+export async function getBuyerOrderSummary(
+  buyerId: string,
+): Promise<BuyerOrderSummary> {
+  const rows = await Order.aggregate<{
+    _id: OrderStatus;
+    count: number;
+    spent: number;
+  }>([
+    { $match: { buyerId: new Types.ObjectId(buyerId) } },
+    {
+      $group: {
+        _id: "$status",
+        count: { $sum: 1 },
+        spent: {
+          $sum: {
+            $cond: [{ $in: ["$status", ["paid", "delivered"]] }, "$amount", 0],
+          },
+        },
+      },
+    },
+  ]);
+
+  const counts: Record<OrderStatus, number> = {
+    pending: 0,
+    paid: 0,
+    delivered: 0,
+    failed: 0,
+    cancelled: 0,
+  };
+  let totalOrders = 0;
+  let totalSpent = 0;
+
+  for (const row of rows) {
+    if (row._id in counts) {
+      counts[row._id] = row.count;
+    }
+    totalOrders += row.count;
+    totalSpent += row.spent;
+  }
+
+  return {
+    totalOrders,
+    pendingOrders: counts.pending,
+    paidOrders: counts.paid,
+    deliveredOrders: counts.delivered,
+    cancelledOrders: counts.cancelled,
+    failedOrders: counts.failed,
+    totalSpent,
+  };
+}
+
 /** Paginated list of orders placed by the authenticated buyer. */
 export async function listBuyerOrders(
   buyerId: string,

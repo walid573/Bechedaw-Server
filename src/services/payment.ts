@@ -139,7 +139,6 @@ export async function createCheckoutSessionForOrder(
     session = await gateway.createCheckoutSession(
       {
         mode: "payment",
-        payment_method_types: ["card"],
         line_items: [
           {
             price_data: {
@@ -202,10 +201,19 @@ export async function createCheckoutSessionForOrder(
       manualReviewReason: null,
     });
   } catch (error) {
+    // Best-effort expire the newly created Stripe Checkout Session on ANY
+    // Payment.create failure so an orphaned session never remains open.
+    try {
+      await gateway.expireCheckoutSession(session.id);
+    } catch (cleanupError) {
+      const cleanupMessage =
+        cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+      console.error(
+        `[payment] Failed to expire orphaned Stripe session ${session.id}: ${cleanupMessage}`,
+      );
+    }
+
     if (isDuplicateKeyError(error)) {
-      // Another concurrent request won the `one_pending_payment_per_order` insert;
-      // best-effort expire this duplicate Stripe session so no orphan remains open.
-      await gateway.expireCheckoutSession(session.id).catch(() => undefined);
       throw new ConflictError(
         "A checkout session is already pending for this order",
       );

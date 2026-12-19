@@ -1,7 +1,9 @@
 import { Router, type Response } from "express";
+import { z } from "zod";
 import { success } from "../shared/http/envelope";
 import { asyncHandler } from "../shared/middleware/error-handler";
 import { authenticate } from "../shared/middleware/authenticate";
+import { validate } from "../shared/middleware/validate";
 import { NotFoundError } from "../shared/http/errors";
 import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth";
 import { UserProfile } from "../models/user";
@@ -23,6 +25,52 @@ interface MeProfileDoc {
   sellerStatus?: string;
   createdAt?: Date | string;
 }
+
+function formatMeDto(doc: MeProfileDoc) {
+  return {
+    id: String(doc._id),
+    name: doc.name ?? "",
+    email: doc.email ?? "",
+    image: doc.image ?? null,
+    phone: doc.phone ?? "",
+    city: doc.city ?? "",
+    bio: doc.bio ?? "",
+    language: doc.language ?? "en",
+    currency: doc.currency ?? "BDT",
+    role: doc.role ?? "user",
+    sellerStatus: doc.sellerStatus ?? "none",
+    createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
+  };
+}
+
+const phoneSchema = z
+  .string()
+  .trim()
+  .max(24, "Phone number is too long")
+  .refine(
+    (value) => {
+      if (value === "") return true;
+      if (!/^\+?[0-9\s\-()]+$/.test(value)) return false;
+      const digits = value.replace(/\D/g, "");
+      return digits.length >= 10 && digits.length <= 15;
+    },
+    { message: "Enter a valid phone number (10-15 digits)" },
+  );
+
+// Strict: rejects role, sellerStatus, authUserId, isBanned, email, wishlist, notifications.
+const updateMeSchema = z
+  .object({
+    name: z.string().trim().min(2, "Name must be at least 2 characters").max(80).optional(),
+    phone: phoneSchema.optional(),
+    city: z.string().trim().max(60, "City name is too long").optional(),
+    bio: z.string().trim().max(300, "Bio must be 300 characters or fewer").optional(),
+    language: z.enum(["en", "bn"]).optional(),
+    currency: z.enum(["BDT", "USD"]).optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Provide at least one profile field to update",
+  });
 
 /**
  * GET /api/v1/me - authoritative marketplace profile for the authenticated
@@ -48,26 +96,45 @@ router.get(
     res.json(
       success(
         {
-          user: {
-            id: String(doc._id),
-            name: doc.name ?? "",
-            email: doc.email ?? "",
-            image: doc.image ?? null,
-            phone: doc.phone ?? "",
-            city: doc.city ?? "",
-            bio: doc.bio ?? "",
-            language: doc.language ?? "en",
-            currency: doc.currency ?? "BDT",
-            role: doc.role ?? "user",
-            sellerStatus: doc.sellerStatus ?? "none",
-            createdAt: doc.createdAt
-              ? new Date(doc.createdAt).toISOString()
-              : null,
-          },
+          user: formatMeDto(doc),
         },
         "Marketplace profile loaded",
       ),
     );
+  }),
+);
+
+/**
+ * PATCH /api/v1/me — updates allowlisted non-role marketplace profile fields
+ * for the authenticated caller.
+ */
+router.patch(
+  "/",
+  validate({ body: updateMeSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const input = req.validatedBody as z.infer<typeof updateMeSchema>;
+    const update: Record<string, unknown> = {};
+    if (input.name !== undefined) update.name = input.name;
+    if (input.phone !== undefined) update.phone = input.phone;
+    if (input.city !== undefined) update.city = input.city;
+    if (input.bio !== undefined) update.bio = input.bio;
+    if (input.language !== undefined) update.language = input.language;
+    if (input.currency !== undefined) update.currency = input.currency;
+
+    const doc = await UserProfile.findByIdAndUpdate(
+      user._id,
+      { $set: update },
+      { returnDocument: "after", runValidators: true },
+    )
+      .select(
+        "name email image phone city bio language currency role sellerStatus createdAt",
+      )
+      .lean<MeProfileDoc | null>();
+
+    if (!doc) throw new NotFoundError("Marketplace profile");
+
+    res.json(success({ user: formatMeDto(doc) }, "Profile updated successfully"));
   }),
 );
 

@@ -373,6 +373,7 @@ async function runTests() {
     assert(cs1.data.data.sessionUrl.startsWith("https://checkout.stripe.com/"), "Expected Stripe sessionUrl");
     assert(capturedCreates.length === 1, "Expected 1 Stripe create call");
     const call1 = capturedCreates[0]!;
+    assert(!("payment_method_types" in call1.params), "Checkout Session params must not send deprecated payment_method_types");
     assert(call1.params.line_items[0]?.price_data.currency === "bdt", "Expected currency bdt");
     assert(call1.params.line_items[0]?.price_data.unit_amount === 450000, "Expected unit_amount 450000 paisa for 4500 BDT");
     assert(call1.params.metadata.orderId === orderId && call1.params.metadata.paymentId === payment1Id, "Metadata mismatch");
@@ -464,7 +465,58 @@ async function runTests() {
     }
     recordPass("Concurrent checkout requests leave 1 pending Payment doc and expire any losing duplicate Stripe session");
 
-    // 9. Non-pending order statuses reject checkout initiation (403 INVALID_ORDER)
+    // 9. Non-duplicate Payment.create() failure expires orphaned Stripe session & preserves DB error
+    const listing3Doc = await Listing.create({
+      sellerId: new Types.ObjectId(seller1.userId),
+      categoryId: new Types.ObjectId(catId),
+      title: "DB Failure Cleanup Item",
+      description: "Test listing for Payment.create failure cleanup",
+      price: 1800,
+      condition: "good",
+      images: ["https://example.com/item3.jpg"],
+      location: "Dhaka",
+      status: "active",
+    });
+    const listing3Id = String(listing3Doc._id);
+    createdListingIds.push(listing3Id);
+
+    const order3Res = await http<{ data: { id: string } }>(
+      "/orders",
+      { method: "POST", body: JSON.stringify({ listingId: listing3Id }) },
+      buyer1.token,
+    );
+    assertStatus(order3Res, 201, "Create order3 for DB failure test");
+    const order3Id = order3Res.data.data.id;
+    createdOrderIds.push(order3Id);
+
+    const expiredBeforeDbFail = expiredSessionIds.length;
+    const originalPaymentCreate = Payment.create.bind(Payment);
+    (Payment as unknown as { create: () => Promise<never> }).create = async () => {
+      throw new Error("Simulated MongoDB write failure");
+    };
+    try {
+      const dbFailRes = await http(
+        `/orders/${order3Id}/checkout-session`,
+        { method: "POST" },
+        buyer1.token,
+      );
+      assertStatus(dbFailRes, 500, "Non-duplicate Payment.create failure preserves 500");
+      assertError(dbFailRes, "INTERNAL_ERROR", "Non-duplicate Payment.create failure code");
+      assert(
+        expiredSessionIds.length === expiredBeforeDbFail + 1,
+        "Expected orphaned Stripe Checkout Session to be expired on Payment.create failure",
+      );
+      const paymentsForOrder3 = await Payment.countDocuments({
+        orderId: new Types.ObjectId(order3Id),
+      });
+      assert(paymentsForOrder3 === 0, "Expected 0 Payment docs after Payment.create failure");
+    } finally {
+      (Payment as unknown as { create: typeof originalPaymentCreate }).create =
+        originalPaymentCreate;
+    }
+    recordPass("Non-duplicate Payment.create failure expires orphaned Stripe session and preserves original error");
+
+    // 10. Non-pending order statuses reject checkout initiation (403 INVALID_ORDER)
     for (const status of ["paid", "delivered", "failed", "cancelled"] as const) {
       await Order.updateOne({ _id: new Types.ObjectId(orderId) }, { $set: { status } });
       const res = await http(`/orders/${orderId}/checkout-session`, { method: "POST" }, buyer1.token);

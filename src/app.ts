@@ -18,6 +18,9 @@ import adminListingRouter from "./routes/admin-listing";
 import sellerApplicationRouter from "./routes/seller-application";
 import adminSellerApplicationRouter from "./routes/admin-seller-application";
 import meRouter from "./routes/me";
+import reviewRouter from "./routes/review";
+import webhookRouter from "./routes/webhook";
+import wishlistRouter from "./routes/wishlist";
 
 export function createApp(): express.Application {
   const app = express();
@@ -38,7 +41,11 @@ export function createApp(): express.Application {
   app.all("/api/auth/{*any}", toNodeHandler(auth)); // Express 5
   // Express 4 would be: app.all("/api/auth/*", toNodeHandler(auth));
 
-  // 3. Body parsers AFTER auth
+  // 2.5. Stripe webhooks BEFORE express.json() — signature verification
+  //      requires the untouched raw Buffer body.
+  app.use("/api/v1/webhooks", webhookRouter);
+
+  // 3. Body parsers AFTER auth & raw webhooks
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
 
@@ -101,6 +108,8 @@ export function createApp(): express.Application {
   // 5. API v1 routes — authenticate is applied per-route in the routers
   //    (not globally) so public endpoints remain accessible
   app.use("/api/v1/me", meRouter);
+  app.use("/api/v1/users", wishlistRouter);
+  app.use("/api/v1/reviews", reviewRouter);
   app.use("/api/v1/categories", categoryRouter);
   app.use("/api/v1/listings", listingRouter);
   // Applicant routes live under /api/v1/sellers/applications and

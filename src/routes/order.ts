@@ -9,6 +9,7 @@ import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/a
 import {
   cancelOrder,
   createOrder,
+  getBuyerOrderSummary,
   getOrderById,
   listBuyerOrders,
   markOrderDelivered,
@@ -67,6 +68,17 @@ router.post(
     const { listingId } = req.validatedBody as z.infer<typeof createOrderSchema>;
     const order = await createOrder(listingId, user);
     res.status(201).json(success(order, "Order created successfully"));
+  }),
+);
+
+// GET /api/v1/orders/me/summary — authoritative buyer order counts & spent
+router.get(
+  "/me/summary",
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const summary = await getBuyerOrderSummary(user._id);
+    res.json(success(summary, "Buyer order summary loaded"));
   }),
 );
 
