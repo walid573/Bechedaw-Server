@@ -15,6 +15,9 @@ import sellerRouter from "./routes/seller";
 import orderRouter from "./routes/order";
 import uploadRouter from "./routes/upload";
 import adminListingRouter from "./routes/admin-listing";
+import sellerApplicationRouter from "./routes/seller-application";
+import adminSellerApplicationRouter from "./routes/admin-seller-application";
+import meRouter from "./routes/me";
 
 export function createApp(): express.Application {
   const app = express();
@@ -97,11 +100,18 @@ export function createApp(): express.Application {
 
   // 5. API v1 routes — authenticate is applied per-route in the routers
   //    (not globally) so public endpoints remain accessible
+  app.use("/api/v1/me", meRouter);
   app.use("/api/v1/categories", categoryRouter);
   app.use("/api/v1/listings", listingRouter);
+  // Applicant routes live under /api/v1/sellers/applications and
+  // /api/v1/sellers/me/application. Mounted BEFORE the sellerRouter
+  // (/api/v1/sellers/me), which applies requireApprovedSeller at router level
+  // and would otherwise block non-sellers from reaching /me/application.
+  app.use("/api/v1/sellers", sellerApplicationRouter);
   app.use("/api/v1/sellers/me", sellerRouter);
   app.use("/api/v1/orders", orderRouter);
   app.use("/api/v1/uploads", uploadRouter);
+  app.use("/api/v1/admin/seller-applications", adminSellerApplicationRouter);
   app.use("/api/v1/admin/listings", adminListingRouter);
 
   // 6. 404 handler for unmatched routes

@@ -60,6 +60,10 @@ const OriginList = z
  * - BETTER_AUTH_SECRET: Better Auth signing/encryption secret (min 32 chars)
  * - BETTER_AUTH_URL: Public base URL of the Better Auth server
  * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
+ * - STRIPE_SECRET_KEY: Stripe test-mode secret key (sk_test_...; live keys rejected)
+ * - STRIPE_WEBHOOK_SECRET: Stripe webhook signing secret (whsec_...)
+ * - STRIPE_SUCCESS_URL: Frontend return URL after Checkout completion
+ * - STRIPE_CANCEL_URL: Frontend return URL when buyer cancels Checkout
  */
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
@@ -76,6 +80,22 @@ const EnvSchema = z.object({
     .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
   BETTER_AUTH_URL: HttpUrl,
   CLIENT_ORIGINS: OriginList,
+  STRIPE_SECRET_KEY: z
+    .string()
+    .min(1)
+    .refine((val) => val.startsWith("sk_test_"), {
+      message: "STRIPE_SECRET_KEY must be a Stripe test key (sk_test_...); live keys are not allowed",
+    })
+    .optional(),
+  STRIPE_WEBHOOK_SECRET: z
+    .string()
+    .min(1)
+    .refine((val) => val.startsWith("whsec_"), {
+      message: "STRIPE_WEBHOOK_SECRET must start with whsec_",
+    })
+    .optional(),
+  STRIPE_SUCCESS_URL: HttpUrl.optional(),
+  STRIPE_CANCEL_URL: HttpUrl.optional(),
 });
 
 /**

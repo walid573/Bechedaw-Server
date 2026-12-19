@@ -1,5 +1,4 @@
-import mongoose, { Schema, model, models, type Model } from "mongoose";
-import { type UserRole, type SellerStatus } from "./user";
+import mongoose, { Schema, model, type Model } from "mongoose";
 
 export interface SellerApplicationDocument {
   _id: mongoose.Types.ObjectId;
