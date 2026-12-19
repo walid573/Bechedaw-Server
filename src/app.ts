@@ -15,6 +15,7 @@ import sellerRouter from "./routes/seller";
 import orderRouter from "./routes/order";
 import uploadRouter from "./routes/upload";
 import adminListingRouter from "./routes/admin-listing";
+import adminUserRouter from "./routes/admin-user";
 import sellerApplicationRouter from "./routes/seller-application";
 import adminSellerApplicationRouter from "./routes/admin-seller-application";
 import meRouter from "./routes/me";
@@ -120,6 +121,7 @@ export function createApp(): express.Application {
   app.use("/api/v1/sellers/me", sellerRouter);
   app.use("/api/v1/orders", orderRouter);
   app.use("/api/v1/uploads", uploadRouter);
+  app.use("/api/v1/admin/users", adminUserRouter);
   app.use("/api/v1/admin/seller-applications", adminSellerApplicationRouter);
   app.use("/api/v1/admin/listings", adminListingRouter);
 

@@ -9,6 +9,7 @@ import { asyncHandler } from "../shared/middleware/error-handler";
 import { success } from "../shared/http/envelope";
 import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
 import {
+  listAdminListings,
   listPendingListings,
   approveListing,
   rejectListing,
@@ -27,6 +28,17 @@ router.use(authenticate, authorize("admin"));
 const objectIdString = z
   .string()
   .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
+
+const listAllQuerySchema = z.object({
+  status: z.enum(["pending", "active", "sold", "rejected"]).optional(),
+  search: z.string().trim().max(100).optional(),
+  categoryId: objectIdString.optional(),
+  sellerId: objectIdString.optional(),
+  dateRange: z.enum(["all", "7d", "30d"]).default("all"),
+  sort: z.enum(["newest", "oldest"]).default("newest"),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(12),
+});
 
 const pendingQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -61,6 +73,21 @@ function normalizeEmptyBody(req: Request, _res: Response, next: NextFunction): v
 function adminUser(req: Request): AuthUser {
   return (req as AuthenticatedRequest).user as AuthUser;
 }
+
+/* ------------------------------------------------------------------ */
+/* GET /api/v1/admin/listings — all listings with filters              */
+/* ------------------------------------------------------------------ */
+
+router.get(
+  "/",
+  validate({ query: listAllQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const query = req.validatedQuery as z.infer<typeof listAllQuerySchema>;
+    const { data, meta } = await listAdminListings(query);
+
+    res.json(success(data, "Admin listings loaded", { ...meta }));
+  }),
+);
 
 /* ------------------------------------------------------------------ */
 /* GET /api/v1/admin/listings/pending — moderation queue               */

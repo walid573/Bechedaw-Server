@@ -59,6 +59,12 @@ export interface SellerApplicationsPage {
     total: number;
     totalPages: number;
     hasNext: boolean;
+    counts: {
+      total: number;
+      pending: number;
+      approved: number;
+      rejected: number;
+    };
   };
 }
 
@@ -376,7 +382,7 @@ export async function listSellerApplications(options: {
   if (options.status) filter.status = options.status;
   const skip = (options.page - 1) * options.limit;
 
-  const [total, docs] = await Promise.all([
+  const [total, docs, totalAll, pending, approved, rejected] = await Promise.all([
     SellerApplication.countDocuments(filter),
     SellerApplication.find(filter)
       .sort({ submittedAt: -1, _id: -1 })
@@ -384,6 +390,10 @@ export async function listSellerApplications(options: {
       .limit(options.limit)
       .populate("userId", "name email image")
       .lean(),
+    SellerApplication.countDocuments({}),
+    SellerApplication.countDocuments({ status: "pending" }),
+    SellerApplication.countDocuments({ status: "approved" }),
+    SellerApplication.countDocuments({ status: "rejected" }),
   ]);
 
   const totalPages = Math.ceil(total / options.limit);
@@ -398,6 +408,12 @@ export async function listSellerApplications(options: {
       total,
       totalPages,
       hasNext: options.page < totalPages,
+      counts: {
+        total: totalAll,
+        pending,
+        approved,
+        rejected,
+      },
     },
   };
 }

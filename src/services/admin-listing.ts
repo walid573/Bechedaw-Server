@@ -47,7 +47,7 @@ export interface AdminListingDto {
   updatedAt: string;
 }
 
-export interface PendingListingsPage {
+export interface AdminListingsPage {
   data: AdminListingDto[];
   meta: {
     page: number;
@@ -55,7 +55,18 @@ export interface PendingListingsPage {
     total: number;
     totalPages: number;
     hasNext: boolean;
+    counts: {
+      total: number;
+      pending: number;
+      active: number;
+      rejected: number;
+      sold: number;
+    };
   };
+}
+
+function escapeRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /* ------------------------------------------------------------------ */
@@ -119,36 +130,79 @@ function toAdminListingDto(doc: PopulatedListingDoc): AdminListingDto {
 /* Queries / moderation                                                */
 /* ------------------------------------------------------------------ */
 
-/** Paginated admin moderation queue: pending listings only, newest first. */
-export async function listPendingListings(
-  page: number,
-  limit: number,
-): Promise<PendingListingsPage> {
-  const filter = { status: "pending" as const };
-  const skip = (page - 1) * limit;
+/** Paginated admin listing management queue with status, search, category, seller, and date filters. */
+export async function listAdminListings(options: {
+  status?: ListingDocument["status"];
+  search?: string;
+  categoryId?: string;
+  sellerId?: string;
+  dateRange?: "all" | "7d" | "30d";
+  sort?: "newest" | "oldest";
+  page: number;
+  limit: number;
+}): Promise<AdminListingsPage> {
+  const filter: Record<string, unknown> = {};
+  if (options.status) filter.status = options.status;
+  if (options.categoryId) filter.categoryId = new Types.ObjectId(options.categoryId);
+  if (options.sellerId) filter.sellerId = new Types.ObjectId(options.sellerId);
+  if (options.search && options.search.trim().length > 0) {
+    filter.title = new RegExp(escapeRegex(options.search.trim()), "i");
+  }
+  if (options.dateRange === "7d" || options.dateRange === "30d") {
+    const days = options.dateRange === "7d" ? 7 : 30;
+    filter.createdAt = { $gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
+  }
 
-  const [total, docs] = await Promise.all([
+  const sortOrder = options.sort === "oldest" ? 1 : -1;
+  const skip = (options.page - 1) * options.limit;
+
+  const [total, docs, totalAll, pending, active, rejected, sold] = await Promise.all([
     Listing.countDocuments(filter),
     Listing.find(filter)
-      .sort({ createdAt: -1, _id: -1 })
+      .sort({ createdAt: sortOrder, _id: sortOrder })
       .skip(skip)
-      .limit(limit)
+      .limit(options.limit)
       .populate("categoryId", "name slug")
       .populate("sellerId", "name image")
       .lean(),
+    Listing.countDocuments({}),
+    Listing.countDocuments({ status: "pending" }),
+    Listing.countDocuments({ status: "active" }),
+    Listing.countDocuments({ status: "rejected" }),
+    Listing.countDocuments({ status: "sold" }),
   ]);
 
-  const totalPages = Math.ceil(total / limit);
+  const totalPages = Math.ceil(total / options.limit);
 
   return {
     data: docs.map((doc) => toAdminListingDto(doc as unknown as PopulatedListingDoc)),
     meta: {
-      page,
-      limit,
+      page: options.page,
+      limit: options.limit,
       total,
       totalPages,
-      hasNext: page < totalPages,
+      hasNext: options.page < totalPages,
+      counts: {
+        total: totalAll,
+        pending,
+        active,
+        rejected,
+        sold,
+      },
     },
+  };
+}
+
+/** Paginated admin moderation queue: pending listings only, newest first. */
+export async function listPendingListings(
+  page: number,
+  limit: number,
+): Promise<Omit<AdminListingsPage, "meta"> & { meta: Omit<AdminListingsPage["meta"], "counts"> }> {
+  const result = await listAdminListings({ status: "pending", page, limit });
+  const { counts: _counts, ...meta } = result.meta;
+  return {
+    data: result.data,
+    meta,
   };
 }
 
