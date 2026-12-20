@@ -19,6 +19,7 @@ import adminOrderRouter from "./routes/admin-order";
 import adminPaymentRouter from "./routes/admin-payment";
 import adminUserRouter from "./routes/admin-user";
 import sellerApplicationRouter from "./routes/seller-application";
+import sellerPublicRouter from "./routes/seller-public";
 import adminSellerApplicationRouter from "./routes/admin-seller-application";
 import meRouter from "./routes/me";
 import reviewRouter from "./routes/review";
@@ -49,6 +50,11 @@ export function createApp(): express.Application {
   app.use("/api/v1/webhooks", webhookRouter);
 
   // 3. Body parsers AFTER auth & raw webhooks
+  //    Listing image uploads need a larger limit (base64-encoded 2 MB images
+  //    produce ~2.7 MB payloads, within Vercel's 4.5 MB request-body limit).
+  //    Scope the larger limit to /api/v1/uploads/listings only; keep 1mb for
+  //    all other endpoints to limit exposure to large-body attacks.
+  app.use("/api/v1/uploads/listings", express.json({ limit: "4mb" }));
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
 
@@ -121,6 +127,9 @@ export function createApp(): express.Application {
   // and would otherwise block non-sellers from reaching /me/application.
   app.use("/api/v1/sellers", sellerApplicationRouter);
   app.use("/api/v1/sellers/me", sellerRouter);
+  // Public seller profiles: mounted after /sellers/me so authenticated seller
+  // dashboard routes always take precedence, and never requires auth.
+  app.use("/api/v1/sellers", sellerPublicRouter);
   app.use("/api/v1/orders", orderRouter);
   app.use("/api/v1/uploads", uploadRouter);
   app.use("/api/v1/admin/users", adminUserRouter);

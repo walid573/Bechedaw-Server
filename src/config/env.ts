@@ -96,6 +96,11 @@ const EnvSchema = z.object({
     .optional(),
   STRIPE_SUCCESS_URL: HttpUrl.optional(),
   STRIPE_CANCEL_URL: HttpUrl.optional(),
+
+  // Cloudinary — listing image storage (optional; required for listing uploads)
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
 });
 
 /**
