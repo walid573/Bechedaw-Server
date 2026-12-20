@@ -1,0 +1,331 @@
+import { Types } from "mongoose";
+import { Listing } from "../models/listing";
+import { Order, type OrderDocument, type OrderStatus } from "../models/order";
+import {
+  Payment,
+  PAYMENT_STATUSES,
+  type PaymentDocument,
+  type PaymentStatus,
+} from "../models/payment";
+import { UserProfile } from "../models/user";
+import {
+  createPaginationMeta,
+  type PaginationMeta,
+} from "../shared/http/envelope";
+
+export { PAYMENT_STATUSES, type PaymentStatus };
+
+const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
+
+/**
+ * Same stable derivation as the admin Orders payment summary: `PAY-` plus the
+ * last 16 uppercase hex characters of the ObjectId (64 bits, collision-free
+ * at realistic scale). Derived only from the ObjectId, so it never changes.
+ */
+const PAYMENT_ID_SUFFIX_LENGTH = 16;
+
+/** Cap on IDs resolved from free-text search (avoids unbounded $in arrays). */
+const MAX_SEARCH_IDS = 500;
+
+export interface AdminPaymentOrderDto {
+  orderNumber: string;
+  orderStatus: OrderStatus;
+}
+
+export interface AdminPaymentListingDto {
+  title: string;
+  image: string;
+  price: number;
+}
+
+export interface AdminPaymentBuyerDto {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface AdminPaymentDto {
+  id: string;
+  paymentId: string;
+  status: PaymentStatus;
+  provider: string;
+  amount: number;
+  currency: string;
+  transactionId: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  failedAt: string | null;
+  expiresAt: string | null;
+  requiresManualReview: boolean;
+  manualReviewReason: string | null;
+  order: AdminPaymentOrderDto | null;
+  listing: AdminPaymentListingDto | null;
+  buyer: AdminPaymentBuyerDto | null;
+}
+
+export interface AdminPaymentsPage {
+  data: AdminPaymentDto[];
+  meta: PaginationMeta & {
+    counts: {
+      total: number;
+      pending: number;
+      paid: number;
+      failed: number;
+      expired: number;
+      refunded: number;
+      requiresManualReview: number;
+    };
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers (kept local per existing admin service convention)          */
+/* ------------------------------------------------------------------ */
+
+function escapeRegex(input: string): string {
+  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function toIso(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function uniqueObjectIds(ids: Types.ObjectId[]): Types.ObjectId[] {
+  const seen = new Set<string>();
+  const result: Types.ObjectId[] = [];
+  for (const id of ids) {
+    const key = String(id);
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+function primaryImage(images: string[] | undefined): string {
+  if (Array.isArray(images) && images.length > 0 && images[0]) {
+    return images[0];
+  }
+  return LISTING_PLACEHOLDER_IMAGE;
+}
+
+function toAdminPaymentId(id: Types.ObjectId | string): string {
+  return `PAY-${String(id).slice(-PAYMENT_ID_SUFFIX_LENGTH).toUpperCase()}`;
+}
+
+function toProviderDisplay(provider: string): string {
+  if (provider === "stripe") return "Stripe";
+  return provider;
+}
+
+type LeanPayment = Pick<
+  PaymentDocument,
+  | "_id"
+  | "orderId"
+  | "buyerId"
+  | "listingId"
+  | "status"
+  | "provider"
+  | "amount"
+  | "currency"
+  | "providerPaymentIntentId"
+  | "providerSessionId"
+  | "createdAt"
+  | "paidAt"
+  | "failedAt"
+  | "expiresAt"
+  | "requiresManualReview"
+  | "manualReviewReason"
+>;
+
+interface LeanOrder {
+  _id: Types.ObjectId;
+  orderNumber: string;
+  status: OrderStatus;
+}
+
+interface LeanListing {
+  _id: Types.ObjectId;
+  title: string;
+  images?: string[];
+  price: number;
+}
+
+interface LeanUser {
+  _id: Types.ObjectId;
+  name: string;
+  email: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Query                                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Paginated admin view of all marketplace payments.
+ *
+ * KPI counts deliberately respect search, date, provider and manual-review
+ * filters but NOT the status filter, so a status-filtered page still shows the
+ * full status breakdown. Counts are computed over the whole matching set.
+ */
+export async function listAdminPayments(options: {
+  search?: string;
+  status?: PaymentStatus;
+  provider?: "stripe";
+  requiresManualReview?: boolean;
+  dateRange?: "all" | "7d" | "30d" | "90d";
+  sort?: "newest" | "oldest";
+  page: number;
+  limit: number;
+}): Promise<AdminPaymentsPage> {
+  const filter: Record<string, unknown> = {};
+  // Counts share every filter except `status`.
+  const countsFilter: Record<string, unknown> = {};
+
+  if (options.status) filter.status = options.status;
+  if (options.provider) {
+    filter.provider = options.provider;
+    countsFilter.provider = options.provider;
+  }
+  if (options.requiresManualReview !== undefined) {
+    filter.requiresManualReview = options.requiresManualReview;
+    countsFilter.requiresManualReview = options.requiresManualReview;
+  }
+  if (options.dateRange === "7d" || options.dateRange === "30d" || options.dateRange === "90d") {
+    const days = options.dateRange === "7d" ? 7 : options.dateRange === "30d" ? 30 : 90;
+    const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    filter.createdAt = { $gte: from };
+    countsFilter.createdAt = { $gte: from };
+  }
+
+  const term = options.search?.trim();
+  if (term) {
+    const regex = new RegExp(escapeRegex(term), "i");
+    const orClauses: Record<string, unknown>[] = [
+      { providerSessionId: regex },
+      { providerPaymentIntentId: regex },
+    ];
+
+    // `PAY-<16 hex>` is derived from the ObjectId; match its deterministic
+    // suffix without a collection scan on raw ObjectId equality.
+    const hexTerm = term.replace(/^PAY-/i, "");
+    if (new RegExp(`^[0-9a-f]{${PAYMENT_ID_SUFFIX_LENGTH}}$`, "i").test(hexTerm)) {
+      orClauses.push({
+        $expr: {
+          $regexMatch: {
+            input: { $substrBytes: [{ $toString: "$_id" }, 8, PAYMENT_ID_SUFFIX_LENGTH] },
+            regex: hexTerm.toUpperCase(),
+            options: "i",
+          },
+        },
+      });
+    }
+
+    // Payments have no orderNumber field: resolve the search to order IDs first.
+    const matchedOrders = await Order.find({ orderNumber: regex })
+      .select("_id")
+      .limit(MAX_SEARCH_IDS)
+      .lean<Array<{ _id: Types.ObjectId }>>();
+    const orderIds = uniqueObjectIds(matchedOrders.map((order) => order._id));
+    if (orderIds.length > 0) orClauses.push({ orderId: { $in: orderIds } });
+
+    const matchedUsers = await UserProfile.find({
+      $or: [{ name: regex }, { email: regex }],
+    })
+      .select("_id")
+      .limit(MAX_SEARCH_IDS)
+      .lean<Array<{ _id: Types.ObjectId }>>();
+    const buyerIds = uniqueObjectIds(matchedUsers.map((user) => user._id));
+    if (buyerIds.length > 0) orClauses.push({ buyerId: { $in: buyerIds } });
+
+    filter.$or = orClauses;
+    countsFilter.$or = orClauses;
+  }
+
+  const sortOrder = options.sort === "oldest" ? 1 : -1;
+  const skip = (options.page - 1) * options.limit;
+
+  const [total, docs, countTotal, pending, paid, failed, expired, refunded, reviewCount] =
+    await Promise.all([
+      Payment.countDocuments(filter),
+      Payment.find(filter)
+        .sort({ createdAt: sortOrder, _id: sortOrder })
+        .skip(skip)
+        .limit(options.limit)
+        .lean<LeanPayment[]>(),
+      Payment.countDocuments(countsFilter),
+      Payment.countDocuments({ ...countsFilter, status: "pending" }),
+      Payment.countDocuments({ ...countsFilter, status: "paid" }),
+      Payment.countDocuments({ ...countsFilter, status: "failed" }),
+      Payment.countDocuments({ ...countsFilter, status: "expired" }),
+      Payment.countDocuments({ ...countsFilter, status: "refunded" }),
+      Payment.countDocuments({ ...countsFilter, requiresManualReview: true }),
+    ]);
+
+  const orderIds = uniqueObjectIds(docs.map((payment) => payment.orderId));
+  const listingIds = uniqueObjectIds(docs.map((payment) => payment.listingId));
+  const buyerIds = uniqueObjectIds(docs.map((payment) => payment.buyerId));
+
+  const [orders, listings, buyers] = await Promise.all([
+    orderIds.length > 0
+      ? Order.find({ _id: { $in: orderIds } }).select("_id orderNumber status").lean<LeanOrder[]>()
+      : Promise.resolve([] as LeanOrder[]),
+    listingIds.length > 0
+      ? Listing.find({ _id: { $in: listingIds } }).select("_id title images price").lean<LeanListing[]>()
+      : Promise.resolve([] as LeanListing[]),
+    buyerIds.length > 0
+      ? UserProfile.find({ _id: { $in: buyerIds } }).select("_id name email").lean<LeanUser[]>()
+      : Promise.resolve([] as LeanUser[]),
+  ]);
+
+  const orderById = new Map(orders.map((order) => [String(order._id), order]));
+  const listingById = new Map(listings.map((listing) => [String(listing._id), listing]));
+  const buyerById = new Map(buyers.map((buyer) => [String(buyer._id), buyer]));
+
+  const data: AdminPaymentDto[] = docs.map((payment) => {
+    const order = orderById.get(String(payment.orderId));
+    const listing = listingById.get(String(payment.listingId));
+    const buyer = buyerById.get(String(payment.buyerId));
+
+    return {
+      id: String(payment._id),
+      paymentId: toAdminPaymentId(payment._id),
+      status: payment.status,
+      provider: toProviderDisplay(payment.provider),
+      amount: payment.amount,
+      currency: payment.currency,
+      transactionId: payment.providerPaymentIntentId ?? payment.providerSessionId ?? null,
+      createdAt: toIso(payment.createdAt) ?? new Date(0).toISOString(),
+      paidAt: toIso(payment.paidAt),
+      failedAt: toIso(payment.failedAt),
+      expiresAt: toIso(payment.expiresAt),
+      requiresManualReview: Boolean(payment.requiresManualReview),
+      manualReviewReason: payment.manualReviewReason ?? null,
+      // Null when the referenced document was deleted (dangling ObjectId).
+      order: order ? { orderNumber: order.orderNumber, orderStatus: order.status } : null,
+      listing: listing
+        ? { title: listing.title, image: primaryImage(listing.images), price: listing.price }
+        : null,
+      buyer: buyer ? { id: String(buyer._id), name: buyer.name, email: buyer.email } : null,
+    };
+  });
+
+  return {
+    data,
+    meta: {
+      ...createPaginationMeta(options.page, options.limit, total),
+      counts: {
+        total: countTotal,
+        pending,
+        paid,
+        failed,
+        expired,
+        refunded,
+        requiresManualReview: reviewCount,
+      },
+    },
+  };
+}

@@ -17,7 +17,9 @@ const router = Router();
 /* Schemas                                                             */
 /* ------------------------------------------------------------------ */
 
-// Documented limits (Milestone 4.8):
+// Documented limits (Milestone 4.8 + Become a Seller onboarding):
+//  - businessName: trimmed 2-100 chars
+//  - businessDescription: trimmed 20-1000 chars
 //  - phone: trimmed, 10-15 digits, optional +, spaces, hyphens, parentheses; max 24 chars
 //  - city: trimmed 2-60 chars
 //  - introduction / motivation: trimmed 10-1000 chars
@@ -38,6 +40,16 @@ const phoneSchema = z
 
 const applicationDataSchema = z
   .object({
+    businessName: z
+      .string()
+      .trim()
+      .min(2, "Business name must be at least 2 characters")
+      .max(100, "Business name must be 100 characters or fewer"),
+    businessDescription: z
+      .string()
+      .trim()
+      .min(20, "Business description must be at least 20 characters")
+      .max(1000, "Business description must be 1000 characters or fewer"),
     phone: phoneSchema,
     city: z
       .string()

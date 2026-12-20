@@ -173,6 +173,18 @@ paymentSchema.index({ listingId: 1 });
 paymentSchema.index({ status: 1 });
 paymentSchema.index({ createdAt: -1 });
 
+// Admin payments queue: status/date-range filtering with sorted pagination,
+// and the manual-review queue. Neither duplicates the single-field indexes
+// above nor the partial-unique orderId indexes.
+paymentSchema.index({ status: 1, createdAt: -1 }, { name: "status_createdAt" });
+paymentSchema.index(
+  { requiresManualReview: 1, createdAt: -1 },
+  { name: "requiresManualReview_createdAt" },
+);
+// General orderId lookups; existing orderId indexes are partial + unique only
+// for pending/paid payments.
+paymentSchema.index({ orderId: 1 }, { name: "orderId_all" });
+
 export const Payment = model<PaymentDocument, PaymentModel>(
   "Payment",
   paymentSchema,

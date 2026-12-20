@@ -98,6 +98,9 @@ orderSchema.index({ buyerId: 1 });
 orderSchema.index({ sellerId: 1 });
 orderSchema.index({ listingId: 1 });
 orderSchema.index({ status: 1 });
+// Admin order queue: filter by status + createdAt range, then sort/paginate.
+// Not a duplicate of the single-field status/createdAt indexes above.
+orderSchema.index({ status: 1, createdAt: -1 }, { name: "status_createdAt" });
 // paymentId is optional and stored as null until a payment is linked; a
 // partial index keeps it unique only for real ObjectId values.
 orderSchema.index(

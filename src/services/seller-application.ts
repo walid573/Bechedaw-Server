@@ -16,6 +16,8 @@ export const SELLER_APPLICATION_STATUSES = ["pending", "approved", "rejected"] a
 export type SellerApplicationStatus = (typeof SELLER_APPLICATION_STATUSES)[number];
 
 export interface SellerApplicationDataDto {
+  businessName: string;
+  businessDescription: string;
   phone: string;
   city: string;
   introduction: string;
@@ -99,13 +101,15 @@ function isPopulatedApplicant(value: unknown): value is PopulatedApplicant {
   );
 }
 
-/** Explicit allowlist for the application `data` payload. */
+/** Explicit allowlist for the application `data` payload (legacy-safe). */
 function toApplicationDataDto(raw: unknown): SellerApplicationDataDto {
   const source =
     raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const text = (key: string): string =>
     typeof source[key] === "string" ? (source[key] as string) : "";
   return {
+    businessName: text("businessName"),
+    businessDescription: text("businessDescription"),
     phone: text("phone"),
     city: text("city"),
     introduction: text("introduction"),
@@ -242,6 +246,8 @@ export async function submitSellerApplication(
 
   const now = new Date();
   const applicationData: SellerApplicationDataDto = {
+    businessName: input.businessName,
+    businessDescription: input.businessDescription,
     phone: input.phone,
     city: input.city,
     introduction: input.introduction,

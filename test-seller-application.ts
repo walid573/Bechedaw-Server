@@ -294,6 +294,9 @@ async function runTests() {
 
     const validData = {
       data: {
+        businessName: "  Crafty Corner BD  ",
+        businessDescription:
+          "  Curated handmade home decor, vintage brassware, and pre-loved accessories in Dhaka.  ",
         phone: "+880 1712-345678",
         city: "Dhaka",
         introduction: "I want to sell handmade crafts and vintage accessories.",
@@ -332,15 +335,25 @@ async function runTests() {
     recordPass("GET /sellers/me/application returns 200 with data: null when none exists");
 
     // 4. Invalid application data rejected (before submitting valid one)
+    const { businessName: _bn, ...withoutBusinessName } = validData.data;
+    const { businessDescription: _bd, ...withoutBusinessDesc } = validData.data;
     const badPayloads: Array<[string, unknown]> = [
-      ["short phone/city/intro/motivation", { data: { phone: "123", city: "D", introduction: "short", motivation: "short" } }],
+      ["missing businessName", { data: withoutBusinessName }],
+      ["businessName too short (<2)", { data: { ...validData.data, businessName: "A" } }],
+      ["businessName whitespace only", { data: { ...validData.data, businessName: "   " } }],
+      ["businessName too long (>100)", { data: { ...validData.data, businessName: "B".repeat(101) } }],
+      ["missing businessDescription", { data: withoutBusinessDesc }],
+      ["businessDescription too short (<20)", { data: { ...validData.data, businessDescription: "Too short desc" } }],
+      ["businessDescription too long (>1000)", { data: { ...validData.data, businessDescription: "D".repeat(1001) } }],
+      ["short phone/city/intro/motivation", { data: { ...validData.data, phone: "123", city: "D", introduction: "short", motivation: "short" } }],
       ["non-digit phone chars", { data: { ...validData.data, phone: "+880 1712-abc678" } }],
       ["city too long (>60)", { data: { ...validData.data, city: "C".repeat(61) } }],
       ["intro too long (>1000)", { data: { ...validData.data, introduction: "I".repeat(1001) } }],
       ["motivation too long (>1000)", { data: { ...validData.data, motivation: "M".repeat(1001) } }],
       ["extra fullName/email", { data: { ...validData.data, fullName: "Dup", email: "dup@example.com" } }],
+      ["extra unknown field", { data: { ...validData.data, nidNumber: "1234567890" } }],
       ["extra role/sellerStatus", { data: { ...validData.data, role: "admin", sellerStatus: "approved" } }],
-      ["top-level status injection", { data: validData.data, status: "approved" }],
+      ["top-level status/reviewedBy injection", { data: validData.data, status: "approved", reviewedBy: buyer1.userId }],
       ["missing data wrapper", validData.data],
     ];
     for (const [label, payload] of badPayloads) {
@@ -365,9 +378,15 @@ async function runTests() {
     assert(app1.reviewedAt === null && app1.reason === null, "Expected null reviewedAt/reason");
     const app1Data = app1.data as Record<string, unknown>;
     assert(!("fullName" in app1Data) && !("email" in app1Data), "fullName/email must not be in application data");
+    assert(app1Data.businessName === "Crafty Corner BD", "Expected trimmed businessName in DTO");
+    assert(
+      app1Data.businessDescription ===
+        "Curated handmade home decor, vintage brassware, and pre-loved accessories in Dhaka.",
+      "Expected trimmed businessDescription in DTO",
+    );
     const buyer1ProfileAfterSubmit = await getMeUser(buyer1.token, "Buyer1 /me after submit");
     assert(buyer1ProfileAfterSubmit.role === "user" && buyer1ProfileAfterSubmit.sellerStatus === "pending", "Expected user/pending after submit");
-    recordPass("Buyer submits valid application (201, no fullName/email duplication, sellerStatus=pending)");
+    recordPass("Buyer submits valid application (201, trimmed business fields, no fullName/email duplication, sellerStatus=pending)");
 
     // 6. Duplicate pending submission blocked
     const dupSubmit = await http("/sellers/applications", { method: "POST", body: JSON.stringify(validData) }, buyer1.token);
@@ -498,6 +517,9 @@ async function runTests() {
     // 14. Reapplication after rejection updates SAME document and clears review metadata
     const reapplyPayload = {
       data: {
+        businessName: "Chattogram Electronics Hub",
+        businessDescription:
+          "Verified pre-owned laptops, keyboards, and camera accessories with 7-day check.",
         phone: "+880 1812-987654",
         city: "Chattogram",
         introduction: "Updated introduction with detailed list of electronics I sell.",
@@ -517,9 +539,34 @@ async function runTests() {
     assert(rawApp2 && rawApp2.reviewedBy === null, "Reapplication must clear reviewedBy in DB");
     const countForBuyer2 = await SellerApplication.countDocuments({ userId: new Types.ObjectId(buyer2.userId) });
     assert(countForBuyer2 === 1, "Must keep exactly one sellerApplications doc per user");
+    const reapplyData = reapply2.data.data.data as Record<string, unknown>;
+    assert(reapplyData.businessName === "Chattogram Electronics Hub", "Reapplication must update businessName");
     const buyer2AfterReapply = await getMeUser(buyer2.token, "Buyer2 /me after reapply");
     assert(buyer2AfterReapply.sellerStatus === "pending", "Expected sellerStatus=pending after reapply");
     recordPass("Reapplication updates existing doc in place, clears reviewedBy/reviewedAt/reason, keeps 1 doc");
+
+    // 14b. Legacy application record without businessName/businessDescription serializes safely
+    const legacyDoc = await SellerApplication.create({
+      userId: new Types.ObjectId(noAppBuyer.userId),
+      status: "pending",
+      data: {
+        phone: "+880 1700-000000",
+        city: "Sylhet",
+        introduction: "Legacy seller introduction without business fields.",
+        motivation: "Legacy seller motivation without business fields.",
+      },
+      submittedAt: new Date(),
+    });
+    createdApplicationIds.push(legacyDoc._id.toString());
+    const legacyMeRes = await http<{ success: true; data: { data: Record<string, unknown> } }>(
+      "/sellers/me/application",
+      {},
+      noAppBuyer.token,
+    );
+    assertStatus(legacyMeRes, 200, "Legacy application GET /me/application");
+    assert(legacyMeRes.data.data.data.businessName === "", "Legacy record businessName should fallback to empty string");
+    assert(legacyMeRes.data.data.data.businessDescription === "", "Legacy record businessDescription should fallback to empty string");
+    recordPass("Legacy application records without business fields remain readable in DTOs");
 
     // 15. Admin queue pagination, filtering, and private-field safety
     const invalidFilter = await http("/admin/seller-applications?status=bogus", {}, admin.token);
