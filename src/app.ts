@@ -22,6 +22,10 @@ import adminUserRouter from "./routes/admin-user";
 import sellerApplicationRouter from "./routes/seller-application";
 import sellerPublicRouter from "./routes/seller-public";
 import adminSellerApplicationRouter from "./routes/admin-seller-application";
+import adminOverviewRouter from "./routes/admin-overview";
+import adminCategoryRouter from "./routes/admin-category";
+import adminReviewRouter from "./routes/admin-review";
+import adminSellerRouter from "./routes/admin-seller";
 import meRouter from "./routes/me";
 import reviewRouter from "./routes/review";
 import webhookRouter from "./routes/webhook";
@@ -145,6 +149,10 @@ export function createApp(): express.Application {
   app.use("/api/v1/admin/listings", adminListingRouter);
   app.use("/api/v1/admin/orders", adminOrderRouter);
   app.use("/api/v1/admin/payments", adminPaymentRouter);
+  app.use("/api/v1/admin/overview", adminOverviewRouter);
+  app.use("/api/v1/admin/categories", adminCategoryRouter);
+  app.use("/api/v1/admin/reviews", adminReviewRouter);
+  app.use("/api/v1/admin/sellers", adminSellerRouter);
   app.use("/api/v1/ai", aiRouter);
 
   // 6. 404 handler for unmatched routes

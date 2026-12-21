@@ -76,7 +76,14 @@ export async function findListingById(id: string): Promise<ListingDoc | null> {
 
 /**
  * Apply an already-validated partial update. Only allowlisted fields are
- * assigned here; status and approval fields are never touched.
+ * assigned here; moderation fields are never taken from the request.
+ *
+ * A `rejected` listing that its owner edits re-enters the moderation queue
+ * (`pending`, previous rejection reason cleared) because the edited content
+ * has never been reviewed. Without this the listing would stay invisible to
+ * the public marketplace forever, and the seller dashboard already tells
+ * sellers to "edit to resubmit". Every other status (`pending`, `active`,
+ * `sold`) is preserved exactly as it was.
  */
 export async function updateListing(
   listing: ListingDoc,
@@ -88,6 +95,13 @@ export async function updateListing(
   if (updates.condition !== undefined) listing.condition = updates.condition;
   if (updates.images !== undefined) listing.images = updates.images;
   if (updates.location !== undefined) listing.location = updates.location;
+
+  if (listing.status === "rejected") {
+    listing.status = "pending";
+    listing.rejectionReason = null;
+    listing.approvedAt = null;
+    listing.approvedBy = null;
+  }
 
   await listing.save();
   return listing.toObject() as unknown as Record<string, unknown>;

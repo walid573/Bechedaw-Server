@@ -6,6 +6,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   buildLocationFilter,
+  detectConversationIntent,
   extractSearchTerms,
   parsePriceAmount,
 } from "./src/services/ai";
@@ -93,6 +94,146 @@ describe("case-insensitive location matching", () => {
     const regex = new RegExp(filter.$regex, filter.$options);
     expect(regex.test("Dhaka")).toBe(false);
     expect(regex.test("dhaka.*")).toBe(true);
+  });
+});
+
+describe("casual conversation intent detection", () => {
+  it("classifies simple greetings, how-are-you, thanks, capabilities and identity as casual", () => {
+    const cases: Array<[string, string]> = [
+      ["Hi!", "greeting"],
+      ["Hello!", "greeting"],
+      ["Good morning!", "greeting"],
+      ["How are you?", "how_are_you"],
+      ["Thank you!", "thanks"],
+      ["What can you do?", "capabilities"],
+      ["Who are you?", "identity"],
+    ];
+
+    for (const [message, expectedIntent] of cases) {
+      const detected = detectConversationIntent(message);
+      expect(detected.kind).toBe("casual");
+      expect(detected.intents).toContain(expectedIntent as never);
+      expect(detected.shoppingText).toBe("");
+    }
+  });
+
+  it("classifies seller onboarding questions as casual seller FAQ intents", () => {
+    const sellerQuestions = [
+      "How can I be a seller?",
+      "How can I become a seller?",
+      "How do I become a seller?",
+      "How can I sell on Bechedaw?",
+      "How do I start selling?",
+      "How can I open a seller account?",
+      "What do I need to do to sell products?",
+      "How can I apply to become a seller?",
+      "How do I register as a seller?",
+      "How do I sign up as a seller?",
+    ];
+
+    for (const message of sellerQuestions) {
+      const detected = detectConversationIntent(message);
+      expect(detected.kind).toBe("casual");
+      expect(detected.intents).toEqual(["platform_seller_onboarding"]);
+      expect(detected.shoppingText).toBe("");
+    }
+  });
+
+  it("splits mixed seller onboarding and shopping requests", () => {
+    const mixed = detectConversationIntent(
+      "How can I become a seller, and do you have used laptops?",
+    );
+    expect(mixed.kind).toBe("mixed");
+    expect(mixed.intents).toEqual(["platform_seller_onboarding"]);
+    expect(mixed.shoppingText).toBe("do you have used laptops?");
+  });
+
+  it("does not treat arbitrary seller/product searches as onboarding FAQs", () => {
+    for (const message of [
+      "Find a seller selling used laptops",
+      "I want to buy a laptop from a seller",
+      "Show me listings from verified sellers under 30000",
+    ]) {
+      const detected = detectConversationIntent(message);
+      expect(detected.kind).toBe("shopping");
+      expect(detected.intents).toEqual([]);
+      expect(detected.shoppingText).toBe(message);
+    }
+  });
+
+  it("handles mixed messages by preserving the shopping request", () => {
+    const greetingAndShopping = detectConversationIntent(
+      "Hi, can you find me a used laptop?",
+    );
+    expect(greetingAndShopping.kind).toBe("mixed");
+    expect(greetingAndShopping.intents).toEqual(["greeting"]);
+    expect(greetingAndShopping.shoppingText).toBe(
+      "can you find me a used laptop?",
+    );
+
+    const thanksAndShopping = detectConversationIntent(
+      "Thanks! Can you show me cheaper phones?",
+    );
+    expect(thanksAndShopping.kind).toBe("mixed");
+    expect(thanksAndShopping.intents).toEqual(["thanks"]);
+    expect(thanksAndShopping.shoppingText).toBe(
+      "Can you show me cheaper phones?",
+    );
+
+    const howAreYouAndShopping = detectConversationIntent(
+      "How are you? I need headphones under 20k.",
+    );
+    expect(howAreYouAndShopping.kind).toBe("mixed");
+    expect(howAreYouAndShopping.intents).toEqual(["how_are_you"]);
+    expect(howAreYouAndShopping.shoppingText).toBe(
+      "I need headphones under 20k.",
+    );
+  });
+
+  it("removes a greeting before condition parsing so 'Good morning' is not condition 'good'", () => {
+    const detected = detectConversationIntent(
+      "Good morning! I need headphones under 20k.",
+    );
+    expect(detected.kind).toBe("mixed");
+    expect(detected.shoppingText).toBe("I need headphones under 20k.");
+
+    const filters = extractSearchTerms(detected.shoppingText);
+    expect(filters.condition).toBeUndefined();
+    expect(filters.maxPrice).toBe(20000);
+  });
+
+  it("does not misclassify ordinary shopping queries as greetings", () => {
+    for (const message of [
+      "Find a good phone under ৳30,000 in Dhaka.",
+      "Hello Kitty plush toy",
+      "Hi-Fi speaker under 5000",
+      "Can you help me find a laptop?",
+    ]) {
+      const detected = detectConversationIntent(message);
+      expect(detected.kind).toBe("shopping");
+      expect(detected.intents).toEqual([]);
+      expect(detected.shoppingText).toBe(message);
+    }
+  });
+
+  it("answers verified platform questions and flags unsupported policies", () => {
+    const payment = detectConversationIntent("How do I pay on Bechedaw?");
+    expect(payment.kind).toBe("casual");
+    expect(payment.intents).toEqual(["platform_payment"]);
+
+    const howItWorks = detectConversationIntent("How does Bechedaw work?");
+    expect(howItWorks.kind).toBe("casual");
+    expect(howItWorks.intents).toEqual(["platform_how_it_works"]);
+
+    const conditions = detectConversationIntent(
+      "What listing conditions are supported?",
+    );
+    expect(conditions.kind).toBe("casual");
+    expect(conditions.intents).toEqual(["platform_conditions"]);
+
+    const unsupported = detectConversationIntent("Do you offer delivery?");
+    expect(unsupported.kind).toBe("casual");
+    expect(unsupported.intents).toEqual(["platform_unverified"]);
   });
 });
 

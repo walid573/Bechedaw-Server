@@ -109,6 +109,11 @@ const EnvSchema = z.object({
   // Google Gemini AI (server-side only; never exposed to frontend)
   GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
   GEMINI_MODEL: z.string().min(1, "GEMINI_MODEL is required").default("gemini-helium"),
+
+  // Groq AI fallback (optional; server-side only; never exposed to frontend).
+  // When GROQ_API_KEY is absent, the server behaves exactly as Gemini-only.
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_MODEL: z.string().min(1, "GROQ_MODEL is required").default("openai/gpt-oss-120b"),
 });
 
 /**
