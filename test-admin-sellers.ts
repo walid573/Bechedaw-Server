@@ -281,6 +281,7 @@ async function run() {
     );
     const businessList = (await businessSearch.json()) as SellerListBody;
     assert.equal(businessList.data.length, 1);
+    assert.ok(businessList.data[0], "business search returned a row");
     assert.equal(businessList.data[0].id, String(pending.profile._id));
     pass("Search matches the joined business name");
 
@@ -290,6 +291,7 @@ async function run() {
     );
     const emailList = (await emailSearch.json()) as SellerListBody;
     assert.equal(emailList.data.length, 1);
+    assert.ok(emailList.data[0], "email search returned a row");
     assert.equal(emailList.data[0].id, String(approved.profile._id));
     pass("Search matches email");
 

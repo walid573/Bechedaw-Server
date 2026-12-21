@@ -261,6 +261,7 @@ async function run() {
     });
     const ratingList = (await ratingRes.json()) as ReviewListBody;
     assert.equal(ratingList.data.length, 1);
+    assert.ok(ratingList.data[0], "rating filter returned a row");
     assert.equal(ratingList.data[0].rating, 2);
     pass("Rating filter returns only matching reviews");
 
@@ -270,6 +271,7 @@ async function run() {
     });
     const orderSearchList = (await orderSearchRes.json()) as ReviewListBody;
     assert.equal(orderSearchList.data.length, 1);
+    assert.ok(orderSearchList.data[0], "order search returned a row");
     assert.equal(orderSearchList.data[0].order?.orderNumber, `ORD-RTEST-B-${suffix}`);
     pass("Search matches the order number");
 
@@ -328,6 +330,13 @@ async function run() {
     assert.ok(stillThere, "Refused moderation must not delete the review");
 
     const reason = `Abusive language towards buyers (${suffix})`;
+    // Clear any review_moderated notifications left by prior runs so this
+    // test is idempotent against the persistent demo buyer/seller profiles.
+    await UserProfile.updateMany(
+      { _id: { $in: [sellerDoc._id, buyerId] } },
+      { $pull: { notifications: { type: "review_moderated" } } },
+    );
+
     const deleteRes = await fetch(`${baseUrl}/admin/reviews/${fiveStar.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },

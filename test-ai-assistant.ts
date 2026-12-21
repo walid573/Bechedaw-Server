@@ -1179,7 +1179,7 @@ async function runTests(): Promise<void> {
       "'4013' must not match a 401 code",
     );
     assert(
-      classifyProviderError("gemini", new Error("retry budget 4032 exhausted")).message.includes("unknown error"),
+      classifyProviderError("gemini", new Error("took 4032 ms")).message.includes("unknown error"),
       "'4032' must not match a 403 code",
     );
 
