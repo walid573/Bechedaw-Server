@@ -63,6 +63,18 @@ export interface AdminPaymentDto {
   buyer: AdminPaymentBuyerDto | null;
 }
 
+/** BDT amount sums behind the admin payments KPI cards. */
+export interface AdminPaymentTotals {
+  /** Sum of every matching payment's amount ("processed volume"). */
+  all: number;
+  /** Sum of `paid` payments ("settled"). */
+  paid: number;
+  /** Sum of `pending` payments ("awaiting confirmation"). */
+  pending: number;
+  /** Sum of `failed` payments ("declined"). */
+  failed: number;
+}
+
 export interface AdminPaymentsPage {
   data: AdminPaymentDto[];
   meta: PaginationMeta & {
@@ -74,6 +86,7 @@ export interface AdminPaymentsPage {
       expired: number;
       refunded: number;
       requiresManualReview: number;
+      totals: AdminPaymentTotals;
     };
   };
 }
@@ -248,7 +261,7 @@ export async function listAdminPayments(options: {
   const sortOrder = options.sort === "oldest" ? 1 : -1;
   const skip = (options.page - 1) * options.limit;
 
-  const [total, docs, countTotal, pending, paid, failed, expired, refunded, reviewCount] =
+  const [total, docs, countTotal, pending, paid, failed, expired, refunded, reviewCount, totalsRows] =
     await Promise.all([
       Payment.countDocuments(filter),
       Payment.find(filter)
@@ -263,7 +276,24 @@ export async function listAdminPayments(options: {
       Payment.countDocuments({ ...countsFilter, status: "expired" }),
       Payment.countDocuments({ ...countsFilter, status: "refunded" }),
       Payment.countDocuments({ ...countsFilter, requiresManualReview: true }),
+      // Amount sums for the KPI cards share the same filter set as the counts.
+      Payment.aggregate<{ _id: PaymentStatus | null; amount: number }>([
+        { $match: countsFilter },
+        { $group: { _id: "$status", amount: { $sum: "$amount" } } },
+      ]),
     ]);
+
+  const amountByStatus = new Map(
+    totalsRows
+      .filter((row) => row._id !== null)
+      .map((row) => [row._id as PaymentStatus, row.amount]),
+  );
+  const totals: AdminPaymentTotals = {
+    all: totalsRows.reduce((sum, row) => sum + row.amount, 0),
+    paid: amountByStatus.get("paid") ?? 0,
+    pending: amountByStatus.get("pending") ?? 0,
+    failed: amountByStatus.get("failed") ?? 0,
+  };
 
   const orderIds = uniqueObjectIds(docs.map((payment) => payment.orderId));
   const listingIds = uniqueObjectIds(docs.map((payment) => payment.listingId));
@@ -325,6 +355,7 @@ export async function listAdminPayments(options: {
         expired,
         refunded,
         requiresManualReview: reviewCount,
+        totals,
       },
     },
   };

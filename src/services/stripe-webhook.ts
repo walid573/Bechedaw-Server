@@ -3,6 +3,7 @@ import type Stripe from "stripe";
 import { Listing } from "../models/listing";
 import { Order } from "../models/order";
 import { Payment } from "../models/payment";
+import { createNotification, NotificationType } from "./notifications";
 
 export interface WebhookProcessResult {
   received: true;
@@ -276,6 +277,16 @@ async function fulfillPaidCheckoutSession(
       (dbSession) => applyFulfillment(dbSession),
       () => applyFulfillment(),
     );
+
+    // Notify the buyer that their payment succeeded. Best-effort: a failed
+    // notification never reverses a successful payment fulfillment.
+    await createNotification({
+      userId: payment.buyerId,
+      type: NotificationType.PAYMENT_SUCCESS,
+      title: "Payment successful",
+      body: `Your payment for order #${order.orderNumber} was received successfully.`,
+      relatedId: order._id,
+    });
 
     return {
       received: true,

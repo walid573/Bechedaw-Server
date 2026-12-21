@@ -192,7 +192,7 @@ async function run() {
     const payments = await Payment.insertMany([
       { orderId: orders[0]!._id, buyerId: buyerA._id, sellerId: seller._id, listingId: listingA._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_1`, providerPaymentIntentId: `pi_qapay_${suffix}_1`, amount: 45000, currency: "BDT", status: "paid", paidAt: daysAgo(1), failedAt: null, expiresAt: null, requiresManualReview: false, manualReviewReason: null },
       { orderId: orders[1]!._id, buyerId: buyerB._id, sellerId: seller._id, listingId: listingB._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_2`, providerPaymentIntentId: null, amount: 18500, currency: "BDT", status: "pending", paidAt: null, failedAt: null, expiresAt: null, requiresManualReview: true, manualReviewReason: "Verify gateway events" },
-      { orderId: orders[2]!._id, buyerId: buyerA._id, sellerId: seller._id, listingId: listingA._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_3`, providerPaymentIntentId: `pi_qapay_${suffix}_3`, amount: 45000, currency: "BDT", status: "failed", paidAt: null, failedAt: daysAgo(3), expiresAt: null, requiresManualReview: false, manualReviewReason: null },
+      { orderId: orders[2]!._id, buyerId: buyerA._id, sellerId: seller._id, listingId: listingA._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_3`, providerPaymentIntentId: `pi_qapay_${suffix}_3`, amount: 45000, currency: "BDT", status: "failed", paidAt: null, failedAt: daysAgo(3), expiresAt: null, failureReason: "Card was declined by the issuer", requiresManualReview: false, manualReviewReason: null },
       { orderId: orders[3]!._id, buyerId: buyerB._id, sellerId: seller._id, listingId: listingB._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_4`, providerPaymentIntentId: null, amount: 18500, currency: "BDT", status: "expired", paidAt: null, failedAt: null, expiresAt: daysAgo(4), requiresManualReview: true, manualReviewReason: "Session expired" },
       { orderId: orders[4]!._id, buyerId: buyerA._id, sellerId: seller._id, listingId: listingA._id, provider: "stripe", providerSessionId: `cs_qapay_${suffix}_5`, providerPaymentIntentId: `pi_qapay_${suffix}_5`, amount: 45000, currency: "BDT", status: "refunded", paidAt: daysAgo(5), failedAt: null, expiresAt: null, requiresManualReview: false, manualReviewReason: null },
       // Old payment with dangling related records.
@@ -355,6 +355,8 @@ async function run() {
     const counts = fixtureRes.body.meta.counts;
     assert.deepEqual(counts, {
       total: 6, pending: 1, paid: 2, failed: 1, expired: 1, refunded: 1, requiresManualReview: 2,
+      // paid: 45000 + 999, pending: 18500, failed: 45000 (the 18500 payment is expired), all: sum of all six.
+      totals: { all: 45000 + 18500 + 45000 + 18500 + 45000 + 999, paid: 45000 + 999, pending: 18500, failed: 45000 },
     });
     // Status filter does not distort the status breakdown.
     assert.deepEqual(statusRes.body.meta.counts, counts);
@@ -363,6 +365,7 @@ async function run() {
     assert.equal(dateRes.body.meta.counts.paid, 1);
     assert.deepEqual(manualRes.body.meta.counts, {
       total: 2, pending: 1, paid: 0, failed: 0, expired: 1, refunded: 0, requiresManualReview: 2,
+      totals: { all: 18500 + 18500, paid: 0, pending: 18500, failed: 0 },
     });
     pass("Server-side KPI counts respect search/date/provider/review filters, not status");
 

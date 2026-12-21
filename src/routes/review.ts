@@ -1,11 +1,11 @@
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { Listing } from "../models/listing";
 import { Order } from "../models/order";
 import { Review } from "../models/review";
 import { UserProfile } from "../models/user";
-import { success } from "../shared/http/envelope";
+import { createPaginationMeta, success } from "../shared/http/envelope";
 import {
   ConflictError,
   NotDeliveredError,
@@ -17,11 +17,95 @@ import { asyncHandler } from "../shared/middleware/error-handler";
 import { validate } from "../shared/middleware/validate";
 
 const router = Router();
-router.use(authenticate);
 
 const objectIdString = z
   .string()
   .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
+
+const listingReviewsQuerySchema = z
+  .object({
+    listingId: objectIdString,
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(10),
+  })
+  .strict();
+
+// GET /api/v1/reviews?listingId=... — public reviews for one listing.
+// Registered before `router.use(authenticate)` so guests can read them.
+// Only safe fields are exposed; the referenced listing must exist.
+router.get(
+  "/",
+  validate({ query: listingReviewsQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { listingId, page, limit } = req.validatedQuery as z.infer<
+      typeof listingReviewsQuerySchema
+    >;
+
+    const listing = await Listing.findById(listingId).select("_id").lean();
+    if (!listing) {
+      throw new NotFoundError("Listing", listingId);
+    }
+
+    const filter = { listingId: new Types.ObjectId(listingId) };
+    const [total, reviews, ratingStats] = await Promise.all([
+      Review.countDocuments(filter),
+      Review.find(filter)
+        .sort({ createdAt: -1, _id: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .lean(),
+      // Whole-listing average, not page-local.
+      Review.aggregate<{ _id: null; averageRating: number | null }>([
+        { $match: filter },
+        { $group: { _id: null, averageRating: { $avg: "$rating" } } },
+      ]),
+    ]);
+    const averageRating =
+      ratingStats[0]?.averageRating != null
+        ? Number(ratingStats[0].averageRating.toFixed(2))
+        : null;
+
+    const reviewerIds = Array.from(
+      new Set(reviews.map((review) => String(review.reviewerId))),
+    ).map((id) => new Types.ObjectId(id));
+    const reviewers =
+      reviewerIds.length > 0
+        ? await UserProfile.find({ _id: { $in: reviewerIds } })
+            .select("_id name image")
+            .lean<
+              Array<{ _id: Types.ObjectId; name?: string; image?: string | null }>
+            >()
+        : [];
+
+    const reviewerById = new Map(reviewers.map((r) => [String(r._id), r]));
+
+    const data = reviews.map((review) => {
+      const reviewer = reviewerById.get(String(review.reviewerId));
+      return {
+        id: String(review._id),
+        rating: review.rating,
+        comment: review.comment,
+        createdAt: review.createdAt.toISOString(),
+        reviewer: reviewer
+          ? {
+              id: String(reviewer._id),
+              name: reviewer.name ?? "Bechedaw buyer",
+              image: reviewer.image ?? null,
+            }
+          : null,
+      };
+    });
+
+    res.json(
+      success(data, "Listing reviews loaded", {
+        ...createPaginationMeta(page, limit, total),
+        averageRating,
+      }),
+    );
+  }),
+);
+
+router.use(authenticate);
 
 const createReviewSchema = z
   .object({

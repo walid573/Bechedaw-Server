@@ -14,8 +14,8 @@
 
 import { Types } from "mongoose";
 import { Review } from "../models/review";
-import { UserProfile } from "../models/user";
 import { NotFoundError, ValidationError } from "../shared/http/errors";
+import { createNotification } from "./notifications";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -245,6 +245,7 @@ export async function listAdminReviews(options: {
  * Appends a user-facing notification to a user's embedded notifications array,
  * keeping the array bounded to its 20 most recent entries. Best-effort: a
  * missing user profile must never fail the moderation itself.
+ * Delegates to the shared notification service.
  */
 async function appendModerationNotification(options: {
   userId: Types.ObjectId | null;
@@ -254,31 +255,14 @@ async function appendModerationNotification(options: {
   relatedId: Types.ObjectId;
 }): Promise<boolean> {
   if (!options.userId) return false;
-  try {
-    const result = await UserProfile.updateOne(
-      { _id: options.userId },
-      {
-        $push: {
-          notifications: {
-            $each: [
-              {
-                type: options.type,
-                title: options.title,
-                body: options.body,
-                isRead: false,
-                relatedId: options.relatedId,
-                createdAt: new Date(),
-              },
-            ],
-            $slice: -20,
-          },
-        },
-      },
-    );
-    return result.modifiedCount > 0;
-  } catch {
-    return false;
-  }
+  const result = await createNotification({
+    userId: options.userId,
+    type: options.type as import("./notifications").NotificationType,
+    title: options.title,
+    body: options.body,
+    relatedId: options.relatedId,
+  });
+  return result.modified;
 }
 
 /**

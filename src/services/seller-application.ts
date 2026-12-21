@@ -4,6 +4,7 @@ import {
   type SellerApplicationDocument,
 } from "../models/seller-application";
 import { UserProfile } from "../models/user";
+import { createNotification, NotificationType } from "./notifications";
 import {
   AlreadyDecidedError,
   ConflictError,
@@ -435,7 +436,9 @@ export async function approveSellerApplication(
   const adminObjectId = new Types.ObjectId(adminId);
   const now = new Date();
 
-  async function apply(session?: ClientSession): Promise<AdminSellerApplicationDto> {
+  async function apply(
+    session?: ClientSession,
+  ): Promise<{ dto: AdminSellerApplicationDto; applicantId: Types.ObjectId }> {
     const existing = await SellerApplication.findById(applicationId)
       .select("_id userId status")
       .session(session ?? null)
@@ -495,13 +498,27 @@ export async function approveSellerApplication(
       throw error;
     }
 
-    return toAdminDto(updated);
+    return { dto: toAdminDto(updated), applicantId: existing.userId };
   }
 
-  return runAtomic(
+  const { dto, applicantId } = await runAtomic(
     (session) => apply(session),
     () => apply(),
   );
+
+  // Notify the applicant that their seller application was approved. Fired
+  // AFTER the transaction resolves: a session-less write inside the open
+  // transaction aborts it, and a failed notification must never reverse a
+  // successful decision anyway.
+  await createNotification({
+    userId: applicantId,
+    type: NotificationType.SELLER_APPLICATION_APPROVED,
+    title: "Seller application approved",
+    body: "Congratulations! Your seller application has been approved. You can now list items on Bechedaw.",
+    relatedId: applicationId,
+  });
+
+  return dto;
 }
 
 /**
@@ -516,7 +533,9 @@ export async function rejectSellerApplication(
   const adminObjectId = new Types.ObjectId(adminId);
   const now = new Date();
 
-  async function apply(session?: ClientSession): Promise<AdminSellerApplicationDto> {
+  async function apply(
+    session?: ClientSession,
+  ): Promise<{ dto: AdminSellerApplicationDto; applicantId: Types.ObjectId }> {
     const existing = await SellerApplication.findById(applicationId)
       .select("_id userId status")
       .session(session ?? null)
@@ -575,11 +594,24 @@ export async function rejectSellerApplication(
       throw error;
     }
 
-    return toAdminDto(updated);
+    return { dto: toAdminDto(updated), applicantId: existing.userId };
   }
 
-  return runAtomic(
+  const { dto, applicantId } = await runAtomic(
     (session) => apply(session),
     () => apply(),
   );
+
+  // Notify the applicant that their seller application was rejected. Fired
+  // AFTER the transaction resolves (a session-less write inside the open
+  // transaction aborts it); best-effort, never reverses the decision.
+  await createNotification({
+    userId: applicantId,
+    type: NotificationType.SELLER_APPLICATION_REJECTED,
+    title: "Seller application rejected",
+    body: "Your seller application was not approved at this time. You may reapply later.",
+    relatedId: applicationId,
+  });
+
+  return dto;
 }

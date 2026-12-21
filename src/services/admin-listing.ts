@@ -1,6 +1,7 @@
 import { Types } from "mongoose";
 import { Listing, type ListingDocument } from "../models/listing";
 import { AlreadyDecidedError, NotFoundError } from "../shared/http/errors";
+import { createNotification, NotificationType } from "./notifications";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -245,6 +246,19 @@ export async function approveListing(
     throw new AlreadyDecidedError("Listing is no longer pending and cannot be approved");
   }
 
+  // Notify the seller that their listing was approved. Best-effort: a failed
+  // notification never reverses a successful moderation decision.
+  const sellerId = (updated.sellerId as { _id?: Types.ObjectId } | null)?._id;
+  if (sellerId) {
+    await createNotification({
+      userId: sellerId,
+      type: NotificationType.LISTING_APPROVED,
+      title: "Listing approved",
+      body: `Your listing “${updated.title}” has been approved and is now live on the marketplace.`,
+      relatedId: updated._id,
+    });
+  }
+
   return toAdminListingDto(updated as unknown as PopulatedListingDoc);
 }
 
@@ -285,6 +299,19 @@ export async function rejectListing(
 
   if (!updated) {
     throw new AlreadyDecidedError("Listing is no longer pending and cannot be rejected");
+  }
+
+  // Notify the seller that their listing was rejected. Best-effort: a failed
+  // notification never reverses a successful moderation decision.
+  const sellerId = (updated.sellerId as { _id?: Types.ObjectId } | null)?._id;
+  if (sellerId) {
+    await createNotification({
+      userId: sellerId,
+      type: NotificationType.LISTING_REJECTED,
+      title: "Listing rejected",
+      body: `Your listing “${updated.title}” was rejected. Reason: ${reason}`,
+      relatedId: updated._id,
+    });
   }
 
   return toAdminListingDto(updated as unknown as PopulatedListingDoc);

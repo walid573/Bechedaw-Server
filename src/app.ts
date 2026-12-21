@@ -9,7 +9,6 @@ import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler
 import { parseTrustProxySetting } from "./config/trust-proxy";
 import { success, failure } from "./shared/http/envelope";
 import { getConnectionState, isDatabaseReady } from "./config/mongoose";
-import demoRouter from "./routes/demo";
 import categoryRouter from "./routes/category";
 import listingRouter from "./routes/listing";
 import sellerRouter from "./routes/seller";
@@ -22,6 +21,7 @@ import adminUserRouter from "./routes/admin-user";
 import sellerApplicationRouter from "./routes/seller-application";
 import sellerPublicRouter from "./routes/seller-public";
 import adminSellerApplicationRouter from "./routes/admin-seller-application";
+import notificationRouter from "./routes/notification";
 import adminOverviewRouter from "./routes/admin-overview";
 import adminCategoryRouter from "./routes/admin-category";
 import adminReviewRouter from "./routes/admin-review";
@@ -146,6 +146,7 @@ export function createApp(): express.Application {
   app.use("/api/v1/uploads", uploadRouter);
   app.use("/api/v1/admin/users", adminUserRouter);
   app.use("/api/v1/admin/seller-applications", adminSellerApplicationRouter);
+  app.use("/api/v1/notifications", notificationRouter);
   app.use("/api/v1/admin/listings", adminListingRouter);
   app.use("/api/v1/admin/orders", adminOrderRouter);
   app.use("/api/v1/admin/payments", adminPaymentRouter);

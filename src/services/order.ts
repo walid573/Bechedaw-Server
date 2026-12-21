@@ -15,6 +15,7 @@ import {
   NotFoundError,
 } from "../shared/http/errors";
 import { type AuthUser } from "../shared/middleware/auth";
+import { createNotification, NotificationType } from "./notifications";
 
 export { ORDER_STATUSES, type OrderStatus };
 
@@ -249,6 +250,16 @@ export async function createOrder(
   if (!created) {
     throw new ConflictError("Could not generate a unique order number. Please retry.");
   }
+
+  // Notify the seller that a new order was placed on their listing.
+  // Best-effort: a failed notification never reverses a successful order creation.
+  await createNotification({
+    userId: sellerObjectId,
+    type: NotificationType.NEW_ORDER,
+    title: "New order received",
+    body: `You have a new order for “${listing.title}” (Order #${created.orderNumber}).`,
+    relatedId: created._id,
+  });
 
   const [category, seller] = await Promise.all([
     Category.findById(listing.categoryId).select("name").lean(),

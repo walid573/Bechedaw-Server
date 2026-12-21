@@ -15,7 +15,7 @@ const notificationSchema = new Schema(
     relatedId: { type: Schema.Types.ObjectId, default: null },
     createdAt: { type: Date, default: Date.now },
   },
-  { _id: false },
+  { _id: true },
 );
 
 const userSchema = new Schema(

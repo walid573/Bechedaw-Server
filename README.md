@@ -24,7 +24,7 @@ bechedaw-server/
 │   │   ├── jwt.ts          # Express-side JWT verification (JWKS + jose)
 │   │   └── mongoose.ts     # MongoDB connection with Mongoose
 │   ├── routes/
-│   │   └── demo.ts         # Demo protected route (/api/v1/me)
+│   │   └── me.ts           # Marketplace profile (/api/v1/me)
 │   ├── shared/
 │   │   ├── http/
 │   │   │   ├── envelope.ts   # Standardized API response format
