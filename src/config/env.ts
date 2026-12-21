@@ -102,9 +102,13 @@ const EnvSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
 
+  // Express "trust proxy" hops, IP/CIDR list, or preset. Empty/false trusts no
+  // proxy (recommended default). Never set to true/all in production.
+  TRUST_PROXY: z.string().optional(),
+
   // Google Gemini AI (server-side only; never exposed to frontend)
   GEMINI_API_KEY: z.string().min(1, "GEMINI_API_KEY is required"),
-  GEMINI_MODEL: z.string().min(1, "GEMINI_MODEL is required").default("gemini-2.0-flash"),
+  GEMINI_MODEL: z.string().min(1, "GEMINI_MODEL is required").default("gemini-helium"),
 });
 
 /**

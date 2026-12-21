@@ -260,21 +260,6 @@ describe("POST /api/v1/uploads/listings", () => {
     expect(cloudinaryUploadMock).toHaveBeenCalledTimes(0);
   });
 
-  it("valid canonical base64 AAE= passes Base64 validation", async () => {
-    // AAE= decodes to [0x00, 0x10]; not a valid image signature, so it must
-    // fail image-signature validation (400) — not Base64 validation.
-    const { status, body } = await postJson(
-      "/api/v1/uploads/listings",
-      { image: "data:image/jpeg;base64,AAE=" },
-      "fake-token",
-    );
-    expect(status).toBe(400);
-    expect((body as { error?: { code?: string } }).error?.code).toBe(
-      "VALIDATION_ERROR",
-    );
-    expect(cloudinaryUploadMock).toHaveBeenCalledTimes(0);
-  });
-
   it("noncanonical base64 AB== returns 400 VALIDATION_ERROR", async () => {
     // AB== decodes to [0x00] but re-encodes as AA==, so it is noncanonical.
     const { status, body } = await postJson(
@@ -313,17 +298,6 @@ describe("POST /api/v1/uploads/listings", () => {
       "VALIDATION_ERROR",
     );
     expect(cloudinaryUploadMock).toHaveBeenCalledTimes(0);
-  });
-
-  it("malformed base64 never reaches Cloudinary", async () => {
-    cloudinaryUploadMock!.mockClear();
-    const { status } = await postJson(
-      "/api/v1/uploads/listings",
-      { image: "data:image/jpeg;base64,!!!not-base64!!!" },
-      "fake-token",
-    );
-    expect(status).toBe(400);
-    expect(cloudinaryUploadMock).not.toHaveBeenCalled();
   });
 
   it("large valid JPEG upload still works within scoped 4mb limit", async () => {

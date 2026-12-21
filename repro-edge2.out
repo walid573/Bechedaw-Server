@@ -1,0 +1,42 @@
+500 | widget first message (empty conversation)
+   {"success":false,"message":"Operation `listings.find()` buffering timed out after 10000ms","error":{"code":"INTERNAL_ERROR","details":{"stack":"MongooseError: Operation `listings.find()` buffering timed out after 10000ms\n    at <anonymous> (F:\\project\\Assignment-10-ph\\bechedaw-workspace\\becheda
+
+400 | conversation null
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation","message":"Invalid input: expected array, received null"}]}}
+
+500 | conversation missing entirely
+   {"success":false,"message":"Operation `listings.find()` buffering timed out after 10000ms","error":{"code":"INTERNAL_ERROR","details":{"stack":"MongooseError: Operation `listings.find()` buffering timed out after 10000ms\n    at <anonymous> (F:\\project\\Assignment-10-ph\\bechedaw-workspace\\becheda
+
+400 | extra key inside conversation msg
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation.0","message":"Unrecognized key: \"extra\""}]}}
+
+500 | conversation with assistant role
+   {"success":false,"message":"Operation `listings.find()` buffering timed out after 10000ms","error":{"code":"INTERNAL_ERROR","details":{"stack":"MongooseError: Operation `listings.find()` buffering timed out after 10000ms\n    at <anonymous> (F:\\project\\Assignment-10-ph\\bechedaw-workspace\\becheda
+
+400 | role number
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation.0.role","message":"Invalid option: expected one of \"user\"|\"assistant\""}]}}
+
+400 | message number
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"message","message":"Invalid input: expected string, received number"}]}}
+
+400 | message whitespace only
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"message","message":"Too small: expected string to have >=1 characters"}]}}
+
+400 | conversation array containing null
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation.0","message":"Invalid input: expected object, received null"}]}}
+
+400 | conversation as string
+   {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation","message":"Invalid input: expected array, received string"}]}}
+
+429 | empty body object
+   {"success":false,"message":"Too many assistant requests. Please try again later.","error":{"code":"RATE_LIMITED","details":{"retryAfterSeconds":60}}}
+
+429 | message null
+   {"success":false,"message":"Too many assistant requests. Please try again later.","error":{"code":"RATE_LIMITED","details":{"retryAfterSeconds":60}}}
+
+429 | conversation message text null
+   {"success":false,"message":"Too many assistant requests. Please try again later.","error":{"code":"RATE_LIMITED","details":{"retryAfterSeconds":60}}}
+
+429 | conversation 11 messages
+   {"success":false,"message":"Too many assistant requests. Please try again later.","error":{"code":"RATE_LIMITED","details":{"retryAfterSeconds":60}}}
+

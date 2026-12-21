@@ -201,7 +201,7 @@ function validateMessage(message: unknown): string {
 /* Listing retrieval (reuses existing service — no duplicate impl)    */
 /* ------------------------------------------------------------------ */
 
-interface ListingFilters {
+export interface ListingFilters {
   q?: string;
   category?: string;
   minPrice?: number;
@@ -209,6 +209,48 @@ interface ListingFilters {
   condition?: string;
   location?: string;
 }
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Case-insensitive, anchored location match (e.g. "dhaka" matches "Dhaka" and
+ * "Dhaka, Dhaka") while staying bounded so partial/unrelated values cannot
+ * match.
+ */
+export function buildLocationFilter(location: string): {
+  $regex: string;
+  $options: string;
+} {
+  return {
+    $regex: `^${escapeRegExp(location.trim())}(?:\\s*,\\s*.+)?$`,
+    $options: "i",
+  };
+}
+
+/**
+ * Parses a captured price amount as BDT. Supports comma thousands separators
+ * and an optional "k" shorthand ("30,000" and "30k" both become 30000).
+ */
+export function parsePriceAmount(
+  rawNumber: string | undefined,
+  rawUnit?: string,
+): number | undefined {
+  if (!rawNumber) return undefined;
+  const value = Number(rawNumber.replace(/,/g, ""));
+  if (!Number.isFinite(value) || value < 0) return undefined;
+  return rawUnit?.toLowerCase() === "k" ? value * 1000 : value;
+}
+
+// "under ৳30,000", "below ৳30,000", "under 30k", "below 30k", "under 5000 BDT".
+// The optional currency marker accepts ৳ / Tk / BDT / taka before the number;
+// an optional unit after the number applies the "k" (thousand) multiplier.
+const MAX_PRICE_PATTERN =
+  /(?:\b(?:under|below|less than|max|maximum|upto|up to)\b|<)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+
+const MIN_PRICE_PATTERN =
+  /(?:\b(?:above|over|greater than|min|minimum)\b|>)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
 
 /**
  * Raw listing record shape returned by the listing service (lean documents).
@@ -291,7 +333,7 @@ async function retrieveCandidateListings(
   }
 
   if (filters.location) {
-    filter.location = filters.location;
+    filter.location = buildLocationFilter(filters.location);
   }
 
   // Sort newest first; limit context size to control token cost.
@@ -354,29 +396,25 @@ function validateRecommendedIds(
  * Extract candidate listing IDs mentioned in the user's message using a simple
  * heuristic. This is a best-effort hint for retrieval, not a trust boundary.
  */
-function extractSearchTerms(message: string): ListingFilters {
+export function extractSearchTerms(message: string): ListingFilters {
   const lower = message.toLowerCase();
   const filters: ListingFilters = {};
 
   // Keyword search term (the whole message).
   filters.q = message.trim();
 
-  // Heuristic: detect price ceilings like "under 30000", "below 30k", "< 30000".
-  const maxPriceMatch = lower.match(
-    /(?:under|below|less than|<|max|maximum|upto|up to)\s*([\d,]+(?:\.\d+)?)\s*(?:k|000|bdt|taka)?\b/i,
-  );
+  // Heuristic: detect price ceilings like "under ৳30,000", "below 30k", "< 30000".
+  const maxPriceMatch = lower.match(MAX_PRICE_PATTERN);
   if (maxPriceMatch) {
-    const price = maxPriceMatch[1];
-    if (price) filters.maxPrice = Number(price.replace(/,/g, ""));
+    const parsed = parsePriceAmount(maxPriceMatch[1], maxPriceMatch[2]);
+    if (parsed !== undefined) filters.maxPrice = parsed;
   }
 
-  // Heuristic: detect price floors like "above 5000", "over 5000", "> 5000".
-  const minPriceMatch = lower.match(
-    /(?:above|over|greater than|>|min|minimum)\s*([\d,]+(?:\.\d+)?)\s*(?:k|000|bdt|taka)?\b/i,
-  );
+  // Heuristic: detect price floors like "above 5000", "over 25k", "> 5000".
+  const minPriceMatch = lower.match(MIN_PRICE_PATTERN);
   if (minPriceMatch) {
-    const price = minPriceMatch[1];
-    if (price) filters.minPrice = Number(price.replace(/,/g, ""));
+    const parsed = parsePriceAmount(minPriceMatch[1], minPriceMatch[2]);
+    if (parsed !== undefined) filters.minPrice = parsed;
   }
 
   // Condition detection.
@@ -480,6 +518,16 @@ export async function handleAssistantRequest(
   const filters = extractSearchTerms(message);
   const contextListings = await retrieveCandidateListings(filters);
 
+  // No active listings match — return a truthful, empty recommendation set
+  // without invoking the model, so fabricated products cannot be suggested.
+  if (contextListings.length === 0) {
+    return {
+      answer: "I couldn't find any active listings matching your request right now.",
+      recommendedListings: [],
+      disclaimer: "Suggestions are based on listings currently available on Bechedaw.",
+    };
+  }
+
   // 2. Build grounded prompt with only safe public context.
   const conversationContext = buildConversationContext(conversation);
   const listingContext = buildListingContext(contextListings);
@@ -507,7 +555,10 @@ If no listings match, say so plainly. Be concise and helpful.
       config: {
         systemInstruction: ASSISTANT_SYSTEM_INSTRUCTION,
         temperature: 0.3,
-        maxOutputTokens: 500,
+        // Thinking tokens count toward this cap. 500 was too small: reasoning
+        // alone used ~260-300 tokens and could truncate the answer before it
+        // listed the recommended listing IDs.
+        maxOutputTokens: 2048,
       },
     });
     modelAnswer = response.text ?? "";

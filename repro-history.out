@@ -1,0 +1,21 @@
+≡ƒöî Connecting to MongoDB...
+≡ƒôí Mongoose: connected to MongoDB
+Γ£à MongoDB connected successfully
+≡ƒôì Database: bechedaw
+≡ƒöù Host: ac-qylvfvb-shard-00-00.fukpcba.mongodb.net:27017
+(node:20976) [MONGOOSE] Warning: mongoose: Duplicate schema index on {"name":1} for model "Category". This is often due to declaring an index using both "index: true" and "schema.index()". MongoDB will not create the duplicate index and options on the duplicate definition (such as expireAfterSeconds or unique) will not be applied. Please remove the duplicate index definition.
+(Use `bun.exe --trace-warnings ...` to show where the warning was created)
+(node:20976) [MONGOOSE] Warning: mongoose: Duplicate schema index on {"slug":1} for model "Category". This is often due to declaring an index using both "index: true" and "schema.index()". MongoDB will not create the duplicate index and options on the duplicate definition (such as expireAfterSeconds or unique) will not be applied. Please remove the duplicate index definition.
+turn 1: history=0 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I couldn't find any active listings matching 
+turn 2: history=2 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I couldn't find any active listings matching 
+turn 3: history=4 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I couldn't find any active listings matching 
+turn 4: history=6 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I couldn't find any active listings matching 
+turn 5: history=8 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I found a listing.","recommendedListings":[],
+turn 6: history=10 msgs -> 200 {"success":true,"message":"Assistant response generated","data":{"answer":"I couldn't find any active listings matching 
+turn 7: history=12 msgs -> 400 {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation","mes
+turn 8: history=13 msgs -> 400 {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation","mes
+turn 9: history=14 msgs -> 400 {"success":false,"message":"Validation failed","error":{"code":"VALIDATION_ERROR","details":[{"path":"conversation","mes
+≡ƒöî Disconnecting from MongoDB...
+≡ƒôí Mongoose: disconnected from MongoDB
+≡ƒôí Mongoose: connection closed
+Γ£à MongoDB disconnected gracefully

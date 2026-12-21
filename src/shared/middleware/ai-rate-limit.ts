@@ -1,21 +1,25 @@
-import type { Response, NextFunction } from "express";
+import type { Request, Response, NextFunction } from "express";
 import { failure } from "../http/envelope";
 
 /**
- * Lightweight in-memory, per-IP rate limit for the AI assistant endpoint.
+ * Lightweight in-memory, per-client-IP rate limit for the AI assistant endpoint.
  *
  * IMPORTANT: this limiter is process-local. On multi-instance deployments
  * (or serverless) each instance gets a fresh map and concurrent instances do
  * not share counters, so it is NOT reliable global protection. It only helps
  * within a single warm instance. A shared store (e.g. Redis/Upstash) or a
- * platform rate-limit/WAF is required for real distributed enforcement.
+ * platform rate-limit/WAF is a deployment requirement for real distributed
+ * enforcement.
  *
- * The forwarded IP is taken from `req.ip`, which respects Express's trust
- * proxy configuration only when the server is explicitly configured to trust
- * a known proxy. Arbitrary `X-Forwarded-For` headers are NOT trusted.
+ * Client identity comes from Express's resolved `req.ip` / socket address.
+ * `X-Forwarded-For` only affects `req.ip` when Express's `trust proxy` is
+ * explicitly configured with trusted proxy IPs/CIDRs/hops in `TRUST_PROXY`
+ * (default: false, so raw client-supplied forwarding headers are ignored).
+ * This middleware never reads client identity headers directly.
  */
 export const AI_RATE_LIMIT_WINDOW_MS = 60_000;
 export const AI_RATE_LIMIT_MAX_PER_WINDOW = 10;
+export const AI_RATE_LIMIT_RETRY_AFTER_SECONDS = AI_RATE_LIMIT_WINDOW_MS / 1000;
 
 interface Bucket {
   count: number;
@@ -24,13 +28,33 @@ interface Bucket {
 
 const buckets = new Map<string, Bucket>();
 
+export interface AiRateLimitIdentitySource {
+  ip?: string;
+  socket?: { remoteAddress?: string };
+  headers?: Record<string, unknown>;
+}
+
+/** Normalizes IPv4-mapped IPv6 addresses so the same client maps to one bucket. */
+export function normalizeAiClientIp(ip: string): string {
+  const trimmed = ip.trim();
+  return trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+}
+
+/**
+ * Resolves the rate-limit bucket key from the transport/trusted-proxy identity.
+ * Any raw request headers on the source object are intentionally ignored.
+ */
+export function resolveAiRateLimitKey(req: AiRateLimitIdentitySource): string {
+  const raw = req.ip ?? req.socket?.remoteAddress;
+  return raw ? normalizeAiClientIp(raw) : "anonymous";
+}
+
 export function aiRateLimit(
-  req: import("express").Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ): void {
-  // Use req.ip (respects trust proxy if configured) rather than raw headers.
-  const key = req.ip ?? req.socket?.remoteAddress ?? "anonymous";
+  const key = resolveAiRateLimitKey(req);
   const now = Date.now();
   const bucket = buckets.get(key);
 
@@ -46,11 +70,12 @@ export function aiRateLimit(
   }
 
   if (bucket.count >= AI_RATE_LIMIT_MAX_PER_WINDOW) {
+    res.set("Retry-After", String(AI_RATE_LIMIT_RETRY_AFTER_SECONDS));
     res.status(429).json(
       failure(
         "Too many assistant requests. Please try again later.",
         "RATE_LIMITED",
-        { retryAfterSeconds: AI_RATE_LIMIT_WINDOW_MS },
+        { retryAfterSeconds: AI_RATE_LIMIT_RETRY_AFTER_SECONDS },
       ),
     );
     return;

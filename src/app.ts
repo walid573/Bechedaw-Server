@@ -6,6 +6,7 @@ import { toNodeHandler } from "better-auth/node";
 import { auth } from "./config/auth";
 import { env } from "./config/env";
 import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler";
+import { parseTrustProxySetting } from "./config/trust-proxy";
 import { success, failure } from "./shared/http/envelope";
 import { getConnectionState, isDatabaseReady } from "./config/mongoose";
 import demoRouter from "./routes/demo";
@@ -30,7 +31,10 @@ import wishlistRouter from "./routes/wishlist";
 export function createApp(): express.Application {
   const app = express();
 
-  app.set("trust proxy", true);
+  // Only trust explicitly configured proxies (TRUST_PROXY). Trusting every
+  // proxy lets any direct client spoof X-Forwarded-For and bypass per-IP
+  // limits such as the AI assistant rate limiter.
+  app.set("trust proxy", parseTrustProxySetting(env.TRUST_PROXY));
 
   // 1. CORS first (credentials: true requires explicit origins, not "*")
   app.use(
