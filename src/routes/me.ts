@@ -7,6 +7,8 @@ import { validate } from "../shared/middleware/validate";
 import { NotFoundError } from "../shared/http/errors";
 import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth";
 import { UserProfile } from "../models/user";
+import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar";
+import { syncAuthUserProfile } from "../services/auth-user-sync";
 
 const router = Router();
 router.use(authenticate);
@@ -66,6 +68,17 @@ const updateMeSchema = z
     bio: z.string().trim().max(300, "Bio must be 300 characters or fewer").optional(),
     language: z.enum(["en", "bn"]).optional(),
     currency: z.enum(["BDT", "USD"]).optional(),
+    // Avatars must be URLs produced by our Cloudinary avatar upload (or empty
+    // to reset to the placeholder). Arbitrary external URLs are rejected.
+    image: z
+      .string()
+      .trim()
+      .max(500, "Image URL is too long")
+      .refine((value) => value === "" || isAllowedAvatarUrl(value), {
+        message: "Image must be an uploaded Cloudinary avatar URL or empty to clear it",
+      })
+      .nullable()
+      .optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
@@ -121,6 +134,7 @@ router.patch(
     if (input.bio !== undefined) update.bio = input.bio;
     if (input.language !== undefined) update.language = input.language;
     if (input.currency !== undefined) update.currency = input.currency;
+    if (input.image !== undefined) update.image = normalizeAvatarUpdate(input.image);
 
     const doc = await UserProfile.findByIdAndUpdate(
       user._id,
@@ -133,6 +147,15 @@ router.patch(
       .lean<MeProfileDoc | null>();
 
     if (!doc) throw new NotFoundError("Marketplace profile");
+
+    // Keep BetterAuth's user record in sync for avatar/name updates so a later
+    // BetterAuth update hook cannot overwrite the marketplace avatar.
+    if (input.image !== undefined || input.name !== undefined) {
+      await syncAuthUserProfile(user.authUserId, {
+        ...(input.name !== undefined ? { name: doc.name ?? input.name } : {}),
+        ...(input.image !== undefined ? { image: (update.image as string | null) } : {}),
+      });
+    }
 
     res.json(success({ user: formatMeDto(doc) }, "Profile updated successfully"));
   }),

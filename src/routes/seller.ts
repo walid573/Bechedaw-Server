@@ -15,6 +15,8 @@ import {
   type ListingStatus,
 } from "../services/seller";
 import { ORDER_STATUSES, type OrderStatus } from "../models/order";
+import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar";
+import { syncAuthUserProfile } from "../services/auth-user-sync";
 
 const router = Router();
 
@@ -50,11 +52,6 @@ const phoneSchema = z
     { message: "Enter a valid phone number (10-15 digits)" },
   );
 
-// Uploaded avatars live behind /api/uploads/avatars/<32 hex>.<ext>; we also
-// accept an empty string (reset to placeholder), root-relative paths and http(s) URLs.
-const avatarPathPattern =
-  /^(\/api\/uploads\/avatars\/[a-f0-9]{32}\.(jpg|png|webp)|\/[A-Za-z0-9._\-/]+|https?:\/\/[^\s]+)$/;
-
 const profileUpdateSchema = z
   .object({
     name: z.string().trim().min(2, "Name must be at least 2 characters").max(80, "Name is too long").optional(),
@@ -63,12 +60,14 @@ const profileUpdateSchema = z
     bio: z.string().trim().max(300, "Bio must be 300 characters or fewer").optional(),
     language: z.enum(["en", "bn"]).optional(),
     currency: z.enum(["BDT", "USD"]).optional(),
+    // Avatars must be uploaded Cloudinary URLs (or legacy local uploads), or
+    // empty to reset to the placeholder. Arbitrary external URLs are rejected.
     image: z
       .string()
       .trim()
       .max(500, "Image URL is too long")
-      .refine((value) => value === "" || avatarPathPattern.test(value), {
-        message: "Image must be an uploaded avatar URL, a site path or an http(s) URL",
+      .refine((value) => value === "" || isAllowedAvatarUrl(value), {
+        message: "Image must be an uploaded Cloudinary avatar URL or empty to clear it",
       })
       .optional(),
   })
@@ -95,6 +94,16 @@ router.patch(
     const user = req.user as AuthUser;
     const body = req.validatedBody as z.infer<typeof profileUpdateSchema>;
     const profile = await updateSellerProfile(user, body);
+
+    if (body.image !== undefined || body.name !== undefined) {
+      await syncAuthUserProfile(user.authUserId, {
+        ...(body.name !== undefined ? { name: profile.name } : {}),
+        ...(body.image !== undefined
+          ? { image: normalizeAvatarUpdate(body.image) ?? null }
+          : {}),
+      });
+    }
+
     res.json(success({ profile }, "Seller profile updated"));
   }),
 );

@@ -24,6 +24,7 @@ import adminSellerApplicationRouter from "./routes/admin-seller-application";
 import meRouter from "./routes/me";
 import reviewRouter from "./routes/review";
 import webhookRouter from "./routes/webhook";
+import aiRouter from "./routes/ai";
 import wishlistRouter from "./routes/wishlist";
 
 export function createApp(): express.Application {
@@ -50,15 +51,18 @@ export function createApp(): express.Application {
   app.use("/api/v1/webhooks", webhookRouter);
 
   // 3. Body parsers AFTER auth & raw webhooks
-  //    Listing image uploads need a larger limit (base64-encoded 2 MB images
-  //    produce ~2.7 MB payloads, within Vercel's 4.5 MB request-body limit).
-  //    Scope the larger limit to /api/v1/uploads/listings only; keep 1mb for
-  //    all other endpoints to limit exposure to large-body attacks.
+  //    Image uploads need a larger limit (base64-encoded 2 MB images produce
+  //    ~2.7 MB payloads, within Vercel's 4.5 MB request-body limit).
+  //    Scope the larger limit to upload routes only; keep 1mb for all other
+  //    endpoints to limit exposure to large-body attacks.
   app.use("/api/v1/uploads/listings", express.json({ limit: "4mb" }));
+  app.use("/api/v1/uploads/avatar", express.json({ limit: "4mb" }));
+  app.use("/api/v1/uploads/avatars", express.json({ limit: "4mb" }));
   app.use(express.json({ limit: "1mb" }));
   app.use(express.urlencoded({ extended: true }));
 
-  // Uploaded seller avatars are served from disk under /api/uploads.
+  // Legacy local avatars uploaded before Cloudinary avatars are still served
+  // from disk under /api/uploads so existing stored avatar URLs keep working.
   const uploadRoot = path.join(process.cwd(), "public", "uploads");
   mkdirSync(path.join(uploadRoot, "avatars"), { recursive: true });
   app.use("/api/uploads", express.static(uploadRoot, { maxAge: "1h" }));
@@ -137,6 +141,7 @@ export function createApp(): express.Application {
   app.use("/api/v1/admin/listings", adminListingRouter);
   app.use("/api/v1/admin/orders", adminOrderRouter);
   app.use("/api/v1/admin/payments", adminPaymentRouter);
+  app.use("/api/v1/ai", aiRouter);
 
   // 6. 404 handler for unmatched routes
   app.use(notFoundHandler);
