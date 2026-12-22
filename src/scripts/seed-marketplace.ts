@@ -261,14 +261,14 @@ interface SeedOrder {
 }
 
 const ORDERS: SeedOrder[] = [
-  // Recent activity (pending / paid / delivered / cancelled / failed)
+  // Recent activity (pending / confirmed / delivered / cancelled)
   { orderNumber: "ORD-8421", listingKey: "iphone", buyer: "buyer", status: "pending", daysAgo: 1, hour: 10, minute: 24 },
-  { orderNumber: "ORD-8416", listingKey: "seiko", buyer: "buyer", status: "paid", daysAgo: 2, hour: 16, minute: 5 },
+  { orderNumber: "ORD-8416", listingKey: "seiko", buyer: "buyer", status: "confirmed", daysAgo: 2, hour: 16, minute: 5 },
   { orderNumber: "ORD-8409", listingKey: "sofa", buyer: "buyer2", status: "delivered", daysAgo: 3, hour: 11, minute: 40 },
   { orderNumber: "ORD-8404", listingKey: "lamp", buyer: "buyer", status: "cancelled", daysAgo: 4, hour: 8, minute: 30 },
-  { orderNumber: "ORD-8402", listingKey: "yoga", buyer: "buyer2", status: "failed", daysAgo: 5, hour: 9, minute: 10 },
+  { orderNumber: "ORD-8402", listingKey: "yoga", buyer: "buyer2", status: "cancelled", daysAgo: 5, hour: 9, minute: 10 },
   { orderNumber: "ORD-8398", listingKey: "fujifilm", buyer: "buyer2", status: "pending", daysAgo: 6, hour: 13, minute: 25 },
-  // Revenue history spread across the last six months (paid / delivered)
+  // Revenue history spread across the last six months (confirmed / delivered)
   { orderNumber: "ORD-8390", listingKey: "milk", buyer: "buyer", status: "delivered", daysAgo: 9, hour: 14, minute: 15 },
   { orderNumber: "ORD-8384", listingKey: "oak", buyer: "buyer2", status: "delivered", daysAgo: 14, hour: 10, minute: 5 },
   { orderNumber: "ORD-8376", listingKey: "sony", buyer: "buyer", status: "delivered", daysAgo: 20, hour: 17, minute: 30 },
@@ -385,8 +385,12 @@ async function seedMarketplace(): Promise<void> {
 
       const createdAt = daysAgoAt(item.daysAgo, item.hour, item.minute ?? 0);
       const paidAt =
-        item.status === "paid" || item.status === "delivered"
+        item.status === "confirmed" || item.status === "shipped" || item.status === "delivered"
           ? new Date(createdAt.getTime() + 20 * 60 * 1000)
+          : null;
+      const confirmedAt =
+        item.status === "confirmed" || item.status === "shipped" || item.status === "delivered"
+          ? new Date(createdAt.getTime() + 25 * 60 * 1000)
           : null;
       const deliveredAt =
         item.status === "delivered" && paidAt
@@ -410,6 +414,8 @@ async function seedMarketplace(): Promise<void> {
             status: item.status,
             paymentId: null,
             paidAt,
+            confirmedAt,
+            shippedAt: null,
             deliveredAt,
             cancelledAt,
             createdAt,

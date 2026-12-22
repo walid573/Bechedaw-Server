@@ -8,10 +8,13 @@ import {
   InvalidOrderError,
   NotApprovedError,
   NotFoundError,
+  PROVIDER_PUBLIC_MESSAGES,
   ProviderError,
   ValidationError,
+  formatProviderErrorForLog,
 } from "../shared/http/errors";
 import { type AuthUser } from "../shared/middleware/auth";
+import { expireOrderIfStale } from "./order";
 
 export interface CheckoutSessionDto {
   paymentId: string;
@@ -48,9 +51,17 @@ export async function createCheckoutSessionForOrder(
   orderId: string,
   buyer: AuthUser,
 ): Promise<CreateCheckoutSessionResult> {
-  const order = await Order.findById(orderId).lean();
+  let order = await Order.findById(orderId).lean();
   if (!order || String(order.buyerId) !== buyer._id) {
     throw new NotFoundError("Order");
+  }
+
+  // Lazy 30-minute expiration: a stale unpaid order is cancelled (with its
+  // pending payment expired) instead of receiving a fresh checkout session.
+  // Paid-pending orders awaiting seller confirmation are never expired here.
+  if (await expireOrderIfStale(order).catch(() => false)) {
+    const refreshed = await Order.findById(order._id).lean();
+    if (refreshed) order = refreshed;
   }
 
   if (order.status !== "pending") {
@@ -93,9 +104,23 @@ export async function createCheckoutSessionForOrder(
       existingPending.expiresAt.getTime() <= nowMs;
 
     if (!isLocallyExpired) {
-      const retrieved = await gateway.retrieveCheckoutSession(
-        existingPending.providerSessionId,
-      );
+      let retrieved: {
+        id: string;
+        status: string | null;
+        url: string | null;
+        expires_at: number;
+      };
+      try {
+        retrieved = await gateway.retrieveCheckoutSession(
+          existingPending.providerSessionId,
+        );
+      } catch (error) {
+        // Log the provider detail server-side only; return a fixed safe message.
+        console.error(
+          `[payment] Stripe checkout session retrieval failed: ${formatProviderErrorForLog(error)}`,
+        );
+        throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.payment);
+      }
       if (retrieved.status === "open" && retrieved.url) {
         return {
           reused: true,
@@ -164,13 +189,17 @@ export async function createCheckoutSessionForOrder(
       idempotencyKey,
     );
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Stripe checkout creation failed";
-    throw new ProviderError(`Stripe error: ${message}`);
+    // Never forward raw Stripe SDK messages to clients. Log a redacted detail
+    // server-side only and return the fixed client-safe payment message.
+    console.error(
+      `[payment] Stripe checkout session creation failed: ${formatProviderErrorForLog(error)}`,
+    );
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.payment);
   }
 
   if (!session.url) {
-    throw new ProviderError("Stripe did not return a Checkout Session URL");
+    console.error("[payment] Stripe checkout session returned without a URL");
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.payment);
   }
 
   const expiresAt = session.expires_at
@@ -199,6 +228,14 @@ export async function createCheckoutSessionForOrder(
       failureReason: null,
       requiresManualReview: false,
       manualReviewReason: null,
+      manualReviewResolvedAt: null,
+      refundStatus: "none",
+      refundId: null,
+      refundAmount: null,
+      refundRequestedAt: null,
+      refundRequestedBy: null,
+      refundFailedAt: null,
+      refundFailureReason: null,
     });
   } catch (error) {
     // Best-effort expire the newly created Stripe Checkout Session on ANY
@@ -206,10 +243,8 @@ export async function createCheckoutSessionForOrder(
     try {
       await gateway.expireCheckoutSession(session.id);
     } catch (cleanupError) {
-      const cleanupMessage =
-        cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
       console.error(
-        `[payment] Failed to expire orphaned Stripe session ${session.id}: ${cleanupMessage}`,
+        `[payment] Failed to expire orphaned Stripe session ${session.id}: ${formatProviderErrorForLog(cleanupError)}`,
       );
     }
 

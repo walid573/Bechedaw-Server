@@ -10,6 +10,8 @@
     "seed:categories": "bun run src/scripts/seed-categories.ts",
     "seed:listings": "bun run src/scripts/seed-listings.ts",
     "seed:marketplace": "bun run src/scripts/seed-marketplace.ts",
+    "migrate:orders": "bun run src/scripts/migrate-order-statuses.ts",
+    "migrate:refunds": "bun run src/scripts/migrate-payment-refunds.ts",
     "typecheck": "bunx tsc --noEmit",
     "lint": "echo \"Linting not configured yet\""
   },

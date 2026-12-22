@@ -20,8 +20,10 @@ import {
 import { Category } from "../models/category";
 import {
   InternalError,
+  PROVIDER_PUBLIC_MESSAGES,
   ProviderError,
   UnauthenticatedError,
+  redactSecretsForLog,
 } from "../shared/http/errors";
 
 /* ------------------------------------------------------------------ */
@@ -859,7 +861,11 @@ export function logProviderEvent(
   provider: ProviderName,
   detail?: string,
 ): void {
-  const safeDetail = detail ? ` ${detail}` : "";
+  // Server-side logging only. Redact secret-shaped values and bound the length
+  // so provider detail never leaks credentials or floods logs.
+  const safeDetail = detail
+    ? ` ${redactSecretsForLog(detail).slice(0, 500)}`
+    : "";
   switch (event) {
     case "attempt":
       console.info(`[ai] provider attempt: ${provider}${safeDetail}`);
@@ -996,15 +1002,16 @@ async function generateWithProviders(userPrompt: string): Promise<string | null>
     const classified = classifyProviderError("gemini", error);
     logProviderEvent("failure", "gemini", classified.message);
 
-    // Permanent errors — never fall back.
+    // Permanent errors — never fall back. Provider detail is already logged
+    // above; only a fixed, client-safe message is returned to the caller.
     if (classified.category === "permanent") {
-      throw new ProviderError(classified.message);
+      throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.ai);
     }
 
     // Retryable — fall back to Groq if configured.
     const groq = getGroqProvider();
     if (!groq) {
-      throw new ProviderError(classified.message);
+      throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.ai);
     }
 
     try {
@@ -1015,9 +1022,7 @@ async function generateWithProviders(userPrompt: string): Promise<string | null>
     } catch (groqError) {
       const groqClassified = classifyProviderError("groq", groqError);
       logProviderEvent("failure", "groq", groqClassified.message);
-      throw new ProviderError(
-        `Gemini ${classified.message}; Groq fallback also failed: ${groqClassified.message}`,
-      );
+      throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.ai);
     }
   }
 }

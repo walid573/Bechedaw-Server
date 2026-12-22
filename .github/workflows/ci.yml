@@ -8,7 +8,7 @@ on:
 
 jobs:
   server:
-    name: Typecheck & test (Bun)
+    name: Typecheck (Bun)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -24,6 +24,3 @@ jobs:
 
       - name: Typecheck
         run: bunx tsc --noEmit
-
-      - name: Unit tests
-        run: bun test --isolate

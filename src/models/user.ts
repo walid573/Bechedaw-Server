@@ -30,6 +30,10 @@ const userSchema = new Schema(
     city: { type: String, default: "", trim: true },
     /** Short seller bio shown on the seller profile page. */
     bio: { type: String, default: "", trim: true, maxlength: 300 },
+    /** Approved business name copied from the approved seller application. */
+    businessName: { type: String, default: "", trim: true, maxlength: 100 },
+    /** Approved business description shown on the public seller profile. */
+    businessDescription: { type: String, default: "", trim: true, maxlength: 1000 },
     /** Display language and currency for the seller's marketplace account. */
     language: { type: String, enum: ["en", "bn"], default: "en" },
     currency: { type: String, enum: ["BDT", "USD"], default: "BDT" },
@@ -53,6 +57,8 @@ export interface MarketplaceUser {
   phone: string;
   city: string;
   bio: string;
+  businessName: string;
+  businessDescription: string;
   language: "en" | "bn";
   currency: "BDT" | "USD";
   role: UserRole;

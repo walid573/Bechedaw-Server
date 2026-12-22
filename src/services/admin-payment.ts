@@ -4,16 +4,20 @@ import { Order, type OrderDocument, type OrderStatus } from "../models/order";
 import {
   Payment,
   PAYMENT_STATUSES,
+  REFUND_STATUSES,
   type PaymentDocument,
   type PaymentStatus,
+  type RefundStatus,
 } from "../models/payment";
 import { UserProfile } from "../models/user";
 import {
   createPaginationMeta,
   type PaginationMeta,
 } from "../shared/http/envelope";
+import { effectiveRefundStatus, evaluateRefundEligibility } from "./refund-policy";
+import { expireStalePendingOrders } from "./order";
 
-export { PAYMENT_STATUSES, type PaymentStatus };
+export { PAYMENT_STATUSES, REFUND_STATUSES, type PaymentStatus, type RefundStatus };
 
 const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
 
@@ -58,21 +62,36 @@ export interface AdminPaymentDto {
   expiresAt: string | null;
   requiresManualReview: boolean;
   manualReviewReason: string | null;
+  manualReviewResolvedAt: string | null;
+  /** Separate refund lifecycle state (never inferred from `status`). */
+  refundStatus: RefundStatus;
+  refundId: string | null;
+  refundAmount: number | null;
+  refundRequestedAt: string | null;
+  refundedAt: string | null;
+  refundFailedAt: string | null;
+  refundFailureReason: string | null;
+  /** Server-computed full-refund eligibility for the admin UI action. */
+  refundEligible: boolean;
+  refundIneligibleReason: string | null;
   order: AdminPaymentOrderDto | null;
   listing: AdminPaymentListingDto | null;
   buyer: AdminPaymentBuyerDto | null;
+  seller: AdminPaymentBuyerDto | null;
 }
 
 /** BDT amount sums behind the admin payments KPI cards. */
 export interface AdminPaymentTotals {
   /** Sum of every matching payment's amount ("processed volume"). */
   all: number;
-  /** Sum of `paid` payments ("settled"). */
+  /** Sum of `paid` payments ("settled", excludes refunded). */
   paid: number;
   /** Sum of `pending` payments ("awaiting confirmation"). */
   pending: number;
   /** Sum of `failed` payments ("declined"). */
   failed: number;
+  /** Sum of `refunded` payments (confirmed full refunds). */
+  refunded: number;
 }
 
 export interface AdminPaymentsPage {
@@ -85,6 +104,7 @@ export interface AdminPaymentsPage {
       failed: number;
       expired: number;
       refunded: number;
+      refundProcessing: number;
       requiresManualReview: number;
       totals: AdminPaymentTotals;
     };
@@ -139,6 +159,7 @@ type LeanPayment = Pick<
   | "_id"
   | "orderId"
   | "buyerId"
+  | "sellerId"
   | "listingId"
   | "status"
   | "provider"
@@ -152,12 +173,23 @@ type LeanPayment = Pick<
   | "expiresAt"
   | "requiresManualReview"
   | "manualReviewReason"
+  | "manualReviewResolvedAt"
+  | "refundStatus"
+  | "refundId"
+  | "refundAmount"
+  | "refundRequestedAt"
+  | "refundedAt"
+  | "refundFailedAt"
+  | "refundFailureReason"
 >;
 
 interface LeanOrder {
   _id: Types.ObjectId;
   orderNumber: string;
   status: OrderStatus;
+  paymentId: Types.ObjectId | null;
+  amount: number;
+  currency: string;
 }
 
 interface LeanListing {
@@ -188,12 +220,19 @@ export async function listAdminPayments(options: {
   search?: string;
   status?: PaymentStatus;
   provider?: "stripe";
+  refundStatus?: RefundStatus;
   requiresManualReview?: boolean;
   dateRange?: "all" | "7d" | "30d" | "90d";
   sort?: "newest" | "oldest";
   page: number;
   limit: number;
 }): Promise<AdminPaymentsPage> {
+  // Lazily expire stale unpaid pending orders first (bounded, race-safe via
+  // the existing order-expiry service) so their pending payments are marked
+  // `expired` before counts, totals and rows are computed. Paid payments are
+  // never touched by expiry.
+  await expireStalePendingOrders({});
+
   const filter: Record<string, unknown> = {};
   // Counts share every filter except `status`.
   const countsFilter: Record<string, unknown> = {};
@@ -202,6 +241,10 @@ export async function listAdminPayments(options: {
   if (options.provider) {
     filter.provider = options.provider;
     countsFilter.provider = options.provider;
+  }
+  if (options.refundStatus) {
+    filter.refundStatus = options.refundStatus;
+    countsFilter.refundStatus = options.refundStatus;
   }
   if (options.requiresManualReview !== undefined) {
     filter.requiresManualReview = options.requiresManualReview;
@@ -261,27 +304,39 @@ export async function listAdminPayments(options: {
   const sortOrder = options.sort === "oldest" ? 1 : -1;
   const skip = (options.page - 1) * options.limit;
 
-  const [total, docs, countTotal, pending, paid, failed, expired, refunded, reviewCount, totalsRows] =
-    await Promise.all([
-      Payment.countDocuments(filter),
-      Payment.find(filter)
-        .sort({ createdAt: sortOrder, _id: sortOrder })
-        .skip(skip)
-        .limit(options.limit)
-        .lean<LeanPayment[]>(),
-      Payment.countDocuments(countsFilter),
-      Payment.countDocuments({ ...countsFilter, status: "pending" }),
-      Payment.countDocuments({ ...countsFilter, status: "paid" }),
-      Payment.countDocuments({ ...countsFilter, status: "failed" }),
-      Payment.countDocuments({ ...countsFilter, status: "expired" }),
-      Payment.countDocuments({ ...countsFilter, status: "refunded" }),
-      Payment.countDocuments({ ...countsFilter, requiresManualReview: true }),
-      // Amount sums for the KPI cards share the same filter set as the counts.
-      Payment.aggregate<{ _id: PaymentStatus | null; amount: number }>([
-        { $match: countsFilter },
-        { $group: { _id: "$status", amount: { $sum: "$amount" } } },
-      ]),
-    ]);
+  const [
+    total,
+    docs,
+    countTotal,
+    pending,
+    paid,
+    failed,
+    expired,
+    refunded,
+    refundProcessing,
+    reviewCount,
+    totalsRows,
+  ] = await Promise.all([
+    Payment.countDocuments(filter),
+    Payment.find(filter)
+      .sort({ createdAt: sortOrder, _id: sortOrder })
+      .skip(skip)
+      .limit(options.limit)
+      .lean<LeanPayment[]>(),
+    Payment.countDocuments(countsFilter),
+    Payment.countDocuments({ ...countsFilter, status: "pending" }),
+    Payment.countDocuments({ ...countsFilter, status: "paid" }),
+    Payment.countDocuments({ ...countsFilter, status: "failed" }),
+    Payment.countDocuments({ ...countsFilter, status: "expired" }),
+    Payment.countDocuments({ ...countsFilter, status: "refunded" }),
+    Payment.countDocuments({ ...countsFilter, refundStatus: "processing" }),
+    Payment.countDocuments({ ...countsFilter, requiresManualReview: true }),
+    // Amount sums for the KPI cards share the same filter set as the counts.
+    Payment.aggregate<{ _id: PaymentStatus | null; amount: number }>([
+      { $match: countsFilter },
+      { $group: { _id: "$status", amount: { $sum: "$amount" } } },
+    ]),
+  ]);
 
   const amountByStatus = new Map(
     totalsRows
@@ -293,32 +348,80 @@ export async function listAdminPayments(options: {
     paid: amountByStatus.get("paid") ?? 0,
     pending: amountByStatus.get("pending") ?? 0,
     failed: amountByStatus.get("failed") ?? 0,
+    refunded: amountByStatus.get("refunded") ?? 0,
   };
+
+  const data = await hydrateAdminPayments(docs);
+
+  return {
+    data,
+    meta: {
+      ...createPaginationMeta(options.page, options.limit, total),
+      counts: {
+        total: countTotal,
+        pending,
+        paid,
+        failed,
+        expired,
+        refunded,
+        refundProcessing,
+        requiresManualReview: reviewCount,
+        totals,
+      },
+    },
+  };
+}
+
+/**
+ * Hydrates lean payment rows into safe admin DTOs (related order, listing,
+ * buyer and seller, plus server-computed refund eligibility).
+ */
+async function hydrateAdminPayments(docs: LeanPayment[]): Promise<AdminPaymentDto[]> {
+  if (docs.length === 0) return [];
 
   const orderIds = uniqueObjectIds(docs.map((payment) => payment.orderId));
   const listingIds = uniqueObjectIds(docs.map((payment) => payment.listingId));
-  const buyerIds = uniqueObjectIds(docs.map((payment) => payment.buyerId));
+  const userIds = uniqueObjectIds(
+    docs.flatMap((payment) => [payment.buyerId, payment.sellerId]),
+  );
 
-  const [orders, listings, buyers] = await Promise.all([
+  const [orders, listings, users] = await Promise.all([
     orderIds.length > 0
-      ? Order.find({ _id: { $in: orderIds } }).select("_id orderNumber status").lean<LeanOrder[]>()
+      ? Order.find({ _id: { $in: orderIds } })
+          .select("_id orderNumber status paymentId amount currency")
+          .lean<LeanOrder[]>()
       : Promise.resolve([] as LeanOrder[]),
     listingIds.length > 0
       ? Listing.find({ _id: { $in: listingIds } }).select("_id title images price").lean<LeanListing[]>()
       : Promise.resolve([] as LeanListing[]),
-    buyerIds.length > 0
-      ? UserProfile.find({ _id: { $in: buyerIds } }).select("_id name email").lean<LeanUser[]>()
+    userIds.length > 0
+      ? UserProfile.find({ _id: { $in: userIds } }).select("_id name email").lean<LeanUser[]>()
       : Promise.resolve([] as LeanUser[]),
   ]);
 
   const orderById = new Map(orders.map((order) => [String(order._id), order]));
   const listingById = new Map(listings.map((listing) => [String(listing._id), listing]));
-  const buyerById = new Map(buyers.map((buyer) => [String(buyer._id), buyer]));
+  const userById = new Map(users.map((user) => [String(user._id), user]));
+  const now = new Date();
 
-  const data: AdminPaymentDto[] = docs.map((payment) => {
+  return docs.map((payment) => {
     const order = orderById.get(String(payment.orderId));
     const listing = listingById.get(String(payment.listingId));
-    const buyer = buyerById.get(String(payment.buyerId));
+    const buyer = userById.get(String(payment.buyerId));
+    const seller = userById.get(String(payment.sellerId));
+    const eligibility = evaluateRefundEligibility(
+      payment,
+      order
+        ? {
+            _id: order._id,
+            status: order.status,
+            paymentId: order.paymentId ?? null,
+            amount: order.amount,
+            currency: order.currency,
+          }
+        : null,
+      now,
+    );
 
     return {
       id: String(payment._id),
@@ -334,29 +437,34 @@ export async function listAdminPayments(options: {
       expiresAt: toIso(payment.expiresAt),
       requiresManualReview: Boolean(payment.requiresManualReview),
       manualReviewReason: payment.manualReviewReason ?? null,
+      manualReviewResolvedAt: toIso(payment.manualReviewResolvedAt),
+      refundStatus: effectiveRefundStatus(payment),
+      refundId: payment.refundId ?? null,
+      refundAmount: payment.refundAmount ?? null,
+      refundRequestedAt: toIso(payment.refundRequestedAt),
+      refundedAt: toIso(payment.refundedAt),
+      refundFailedAt: toIso(payment.refundFailedAt),
+      refundFailureReason: payment.refundFailureReason ?? null,
+      refundEligible: eligibility.eligible,
+      refundIneligibleReason: eligibility.reason,
       // Null when the referenced document was deleted (dangling ObjectId).
       order: order ? { orderNumber: order.orderNumber, orderStatus: order.status } : null,
       listing: listing
         ? { title: listing.title, image: primaryImage(listing.images), price: listing.price }
         : null,
       buyer: buyer ? { id: String(buyer._id), name: buyer.name, email: buyer.email } : null,
+      seller: seller ? { id: String(seller._id), name: seller.name, email: seller.email } : null,
     };
   });
+}
 
-  return {
-    data,
-    meta: {
-      ...createPaginationMeta(options.page, options.limit, total),
-      counts: {
-        total: countTotal,
-        pending,
-        paid,
-        failed,
-        expired,
-        refunded,
-        requiresManualReview: reviewCount,
-        totals,
-      },
-    },
-  };
+/** Loads a single admin payment DTO (used by the refund endpoint response). */
+export async function getAdminPaymentDetail(
+  paymentId: string,
+): Promise<AdminPaymentDto | null> {
+  if (!Types.ObjectId.isValid(paymentId)) return null;
+  const payment = await Payment.findById(paymentId).lean<LeanPayment | null>();
+  if (!payment) return null;
+  const [dto] = await hydrateAdminPayments([payment]);
+  return dto ?? null;
 }

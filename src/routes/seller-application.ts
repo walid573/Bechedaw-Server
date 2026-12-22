@@ -10,6 +10,11 @@ import {
   submitSellerApplication,
   type SellerApplicationDataDto,
 } from "../services/seller-application";
+import {
+  deleteSellerVerificationDocument,
+  getMyVerificationDocument,
+  uploadSellerVerificationDocument,
+} from "../services/seller-verification-document";
 
 const router = Router();
 
@@ -105,6 +110,51 @@ router.get(
     const user = req.user as AuthUser;
     const application = await getMySellerApplication(user._id);
     res.json(success(application, "Seller application loaded"));
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* Private verification document (GridFS, applicant-owned)             */
+/* ------------------------------------------------------------------ */
+
+// GET /api/v1/sellers/me/application/document - own safe metadata only.
+// Never returns GridFS ids, bucket names, storage filenames or URLs.
+router.get(
+  "/me/application/document",
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const document = await getMyVerificationDocument(user._id);
+    res.json(success({ document }, "Verification document metadata loaded"));
+  }),
+);
+
+// POST /api/v1/sellers/me/application/document - upload or replace the
+// applicant's document. Body is raw binary (PDF/JPG/PNG, max 4 MB) parsed by
+// the route-scoped express.raw middleware in app.ts; content-type is verified
+// against the file signature before anything is stored.
+router.post(
+  "/me/application/document",
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const document = await uploadSellerVerificationDocument(user, {
+      buffer: req.body,
+      declaredMime: req.headers["content-type"],
+    });
+    res.json(success({ document }, "Verification document saved"));
+  }),
+);
+
+// DELETE /api/v1/sellers/me/application/document - remove the applicant's
+// document (idempotent). Approved sellers cannot delete their document.
+router.delete(
+  "/me/application/document",
+  authenticate,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    await deleteSellerVerificationDocument(user);
+    res.json(success({ document: null }, "Verification document removed"));
   }),
 );
 

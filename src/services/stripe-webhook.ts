@@ -2,8 +2,14 @@ import { Types, type ClientSession } from "mongoose";
 import type Stripe from "stripe";
 import { Listing } from "../models/listing";
 import { Order } from "../models/order";
-import { Payment } from "../models/payment";
+import { Payment, type PaymentDocument } from "../models/payment";
 import { createNotification, NotificationType } from "./notifications";
+import {
+  finalizeFullRefund,
+  flagRefundManualReview,
+  recordFailedRefundEvent,
+  recordPendingRefundEvent,
+} from "./refund";
 
 export interface WebhookProcessResult {
   received: true;
@@ -16,6 +22,10 @@ export interface WebhookProcessResult {
     | "awaiting_async_payment"
     | "failed"
     | "expired"
+    | "refunded"
+    | "refund_pending"
+    | "refund_failed"
+    | "refund_partial"
     | "duplicate"
     | "ignored";
 }
@@ -28,11 +38,35 @@ class LatePaymentConflictError extends Error {
   }
 }
 
+/**
+ * Raised when paid checkout fulfillment cannot run because the connected
+ * MongoDB deployment does not support multi-document transactions (for
+ * example a standalone mongod). Fulfillment fails closed: the payment is not
+ * marked paid, the order is not linked, no notifications are sent, and the
+ * webhook responds with a retryable error so Stripe redelivers later.
+ *
+ * Deliberately distinct from LatePaymentConflictError: this is an
+ * infrastructure capability error, never a genuine late-payment conflict, so
+ * it must not enter the manual-review path.
+ */
+class TransactionUnsupportedError extends Error {
+  constructor() {
+    super(
+      "Paid checkout fulfillment requires MongoDB replica-set transaction support; the webhook will be retried.",
+    );
+    this.name = "TransactionUnsupportedError";
+  }
+}
+
 const SUPPORTED_EVENTS = new Set([
   "checkout.session.completed",
   "checkout.session.async_payment_succeeded",
   "checkout.session.async_payment_failed",
   "checkout.session.expired",
+  "charge.refunded",
+  "refund.created",
+  "refund.updated",
+  "refund.failed",
 ]);
 
 function extractPaymentIntentId(
@@ -62,9 +96,17 @@ function isTransactionUnsupported(error: unknown): boolean {
   );
 }
 
+/**
+ * Runs paid-checkout fulfillment inside one MongoDB transaction.
+ *
+ * Fail-closed: when the deployment cannot start/run transactions, this throws
+ * TransactionUnsupportedError instead of falling back to non-transactional
+ * writes. There is intentionally NO session-less fallback — executing the
+ * payment update and order link as separate writes would let a buyer
+ * cancellation interleave after the payment was recorded as paid.
+ */
 async function runInTransaction<T>(
   fn: (session: ClientSession) => Promise<T>,
-  fallback: () => Promise<T>,
 ): Promise<T> {
   const dbSession = await Payment.startSession();
   try {
@@ -74,11 +116,17 @@ async function runInTransaction<T>(
     });
     return result as T;
   } catch (error) {
-    if (!isTransactionUnsupported(error)) throw error;
+    if (isTransactionUnsupported(error)) {
+      // Safe server-side log: no provider payloads, keys or user data.
+      console.error(
+        "[webhook] Paid checkout fulfillment requires MongoDB replica-set transaction support; refusing non-transactional fulfillment so Stripe can retry delivery.",
+      );
+      throw new TransactionUnsupportedError();
+    }
+    throw error;
   } finally {
     await dbSession.endSession().catch(() => undefined);
   }
-  return fallback();
 }
 
 async function recordManualReviewPayment(params: {
@@ -205,8 +253,10 @@ async function fulfillPaidCheckoutSession(
     };
   }
 
+  // Fulfillment runs strictly inside the transaction started by
+  // runInTransaction; there is no non-transactional call path.
   const applyFulfillment = async (
-    dbSession?: ClientSession,
+    dbSession: ClientSession,
   ): Promise<WebhookProcessResult["outcome"]> => {
     const updatedPayment = await Payment.findOneAndUpdate(
       {
@@ -224,7 +274,7 @@ async function fulfillPaidCheckoutSession(
         },
         $addToSet: { processedEventIds: event.id },
       },
-      { returnDocument: "after", runValidators: true, session: dbSession ?? null },
+      { returnDocument: "after", runValidators: true, session: dbSession },
     ).lean();
 
     if (!updatedPayment) {
@@ -234,38 +284,24 @@ async function fulfillPaidCheckoutSession(
     const updatedOrder = await Order.findOneAndUpdate(
       { _id: order._id, status: "pending" },
       {
+        // Payment success alone does NOT confirm the order or sell the
+        // listing: the order stays `pending` (awaiting seller confirmation)
+        // and only gains its payment link/timestamp here.
         $set: {
-          status: "paid",
-          paidAt: now,
           paymentId: payment._id,
+          paidAt: now,
         },
       },
-      { returnDocument: "after", runValidators: true, session: dbSession ?? null },
+      { returnDocument: "after", runValidators: true, session: dbSession },
     ).lean();
 
     if (!updatedOrder) {
       const latestOrder = await Order.findById(order._id)
         .select("status")
-        .session(dbSession ?? null)
+        .session(dbSession)
         .lean();
       throw new LatePaymentConflictError(
         `Order ${order.orderNumber} could not be fulfilled (current status: ${latestOrder?.status ?? "missing"})`,
-      );
-    }
-
-    const updatedListing = await Listing.findOneAndUpdate(
-      { _id: order.listingId, status: "active" },
-      { $set: { status: "sold" } },
-      { returnDocument: "after", runValidators: true, session: dbSession ?? null },
-    ).lean();
-
-    if (!updatedListing) {
-      const latestListing = await Listing.findById(order.listingId)
-        .select("status")
-        .session(dbSession ?? null)
-        .lean();
-      throw new LatePaymentConflictError(
-        `Listing ${String(order.listingId)} is no longer active (current status: ${latestListing?.status ?? "missing"})`,
       );
     }
 
@@ -273,20 +309,30 @@ async function fulfillPaidCheckoutSession(
   };
 
   try {
-    const outcome = await runInTransaction(
-      (dbSession) => applyFulfillment(dbSession),
-      () => applyFulfillment(),
+    const outcome = await runInTransaction((dbSession) =>
+      applyFulfillment(dbSession),
     );
 
-    // Notify the buyer that their payment succeeded. Best-effort: a failed
-    // notification never reverses a successful payment fulfillment.
-    await createNotification({
-      userId: payment.buyerId,
-      type: NotificationType.PAYMENT_SUCCESS,
-      title: "Payment successful",
-      body: `Your payment for order #${order.orderNumber} was received successfully.`,
-      relatedId: order._id,
-    });
+    // Notify only on true fulfillment (never on duplicate deliveries):
+    // the buyer learns payment succeeded; the seller learns the paid order
+    // is awaiting their confirmation. Notification text carries no
+    // shipping-address or payment-credential details.
+    if (outcome === "fulfilled") {
+      await createNotification({
+        userId: payment.buyerId,
+        type: NotificationType.PAYMENT_SUCCESS,
+        title: "Payment successful",
+        body: `Your payment for order #${order.orderNumber} was received successfully.`,
+        relatedId: order._id,
+      }).catch(() => undefined);
+      await createNotification({
+        userId: payment.sellerId,
+        type: NotificationType.PAYMENT_RECEIVED,
+        title: "Payment received",
+        body: `Payment for order #${order.orderNumber} was received. Please confirm the order when you are ready to ship.`,
+        relatedId: order._id,
+      }).catch(() => undefined);
+    }
 
     return {
       received: true,
@@ -295,6 +341,14 @@ async function fulfillPaidCheckoutSession(
       outcome,
     };
   } catch (error) {
+    // Fail closed: transaction capability is an infrastructure concern, not a
+    // late-payment conflict. Do NOT mark the payment paid, do NOT link the
+    // order, do NOT record manual review, and do NOT send notifications — let
+    // the webhook route return a retryable 5xx so Stripe redelivers.
+    if (error instanceof TransactionUnsupportedError) {
+      throw error;
+    }
+
     if (error instanceof LatePaymentConflictError) {
       // Genuine paid webhook arrived for a cancelled/fulfilled order or sold listing:
       // keep order & listing untouched and flag the payment as paid for manual refund.
@@ -398,6 +452,220 @@ async function markPendingPaymentOutcome(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Refund webhook handlers (Milestone 3 Phase 2)                       */
+/* ------------------------------------------------------------------ */
+
+function extractExpandableId(
+  value: string | { id?: string } | null | undefined,
+): string | null {
+  if (!value) return null;
+  if (typeof value === "string") return value;
+  return typeof value.id === "string" ? value.id : null;
+}
+
+function extractRefundIdFromCharge(charge: Stripe.Charge): string | null {
+  const list = charge.refunds?.data;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const succeeded = list.filter((refund) => refund.status === "succeeded");
+  const pool = succeeded.length > 0 ? succeeded : list;
+  const matching = pool.find((refund) => refund.amount === charge.amount_refunded);
+  return (matching ?? pool[0])?.id ?? null;
+}
+
+function duplicateOrIgnored(
+  payment: Pick<PaymentDocument, "processedEventIds">,
+  eventId: string,
+): WebhookProcessResult["outcome"] {
+  return payment.processedEventIds.includes(eventId) ? "duplicate" : "ignored";
+}
+
+async function handleChargeRefundedEvent(
+  event: Stripe.Event,
+  charge: Stripe.Charge,
+): Promise<WebhookProcessResult> {
+  const ignored: WebhookProcessResult = {
+    received: true,
+    eventId: event.id,
+    eventType: event.type,
+    outcome: "ignored",
+  };
+
+  const paymentIntentId = extractExpandableId(charge.payment_intent);
+  if (!paymentIntentId) return ignored;
+
+  // Verify the event belongs to a stored payment via its PaymentIntent id.
+  const payment = await Payment.findOne({ providerPaymentIntentId: paymentIntentId })
+    .select("_id orderId amount currency refundId processedEventIds refundStatus status")
+    .lean<PaymentDocument | null>();
+  if (!payment) return ignored;
+
+  if (payment.processedEventIds.includes(event.id)) {
+    return { ...ignored, outcome: "duplicate" };
+  }
+
+  const expectedMinor = Math.round(payment.amount * 100);
+  const expectedCurrency = payment.currency.toLowerCase();
+  const actualCurrency = (charge.currency ?? "").toLowerCase();
+  const amountRefunded =
+    typeof charge.amount_refunded === "number" ? charge.amount_refunded : 0;
+  const refundId = extractRefundIdFromCharge(charge);
+
+  // Verify PaymentIntent/charge association, amount and currency.
+  if (charge.amount !== expectedMinor || actualCurrency !== expectedCurrency) {
+    const recorded = await flagRefundManualReview({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+      recordRefundId: Boolean(refundId),
+      reason:
+        "Stripe reported a refund for a charge whose amount or currency does not match the stored payment; manual review required.",
+    });
+    return {
+      ...ignored,
+      outcome: recorded ? "manual_review" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  if (amountRefunded <= 0) return ignored;
+
+  if (amountRefunded > expectedMinor) {
+    const recorded = await flagRefundManualReview({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+      recordRefundId: Boolean(refundId),
+      reason:
+        "Stripe reported a refunded amount greater than the stored payment amount; manual review required.",
+    });
+    return {
+      ...ignored,
+      outcome: recorded ? "manual_review" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  if (amountRefunded < expectedMinor) {
+    // Partial refund: never mark the full payment/order refunded.
+    const recorded = await flagRefundManualReview({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+      recordRefundId: Boolean(refundId),
+      reason: `Stripe reported a partial refund (${amountRefunded} of ${expectedMinor} ${expectedCurrency}). Full refund not confirmed; manual review required.`,
+    });
+    return {
+      ...ignored,
+      outcome: recorded ? "refund_partial" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  // Full refund confirmed by Stripe.
+  const result = await finalizeFullRefund({
+    paymentId: payment._id,
+    refundId,
+    eventId: event.id,
+    source: "webhook",
+  });
+  if (result.finalized) return { ...ignored, outcome: "refunded" };
+  if (result.alreadyRefunded) return { ...ignored, outcome: "duplicate" };
+  return ignored;
+}
+
+async function handleRefundEvent(
+  event: Stripe.Event,
+  refund: Stripe.Refund,
+): Promise<WebhookProcessResult> {
+  const ignored: WebhookProcessResult = {
+    received: true,
+    eventId: event.id,
+    eventType: event.type,
+    outcome: "ignored",
+  };
+
+  const paymentIntentId = extractExpandableId(refund.payment_intent);
+  let payment: PaymentDocument | null = null;
+  if (paymentIntentId) {
+    payment = await Payment.findOne({ providerPaymentIntentId: paymentIntentId })
+      .select("_id orderId amount currency refundId processedEventIds refundStatus status")
+      .lean<PaymentDocument | null>();
+  }
+  if (!payment && refund.id) {
+    payment = await Payment.findOne({ refundId: refund.id })
+      .select("_id orderId amount currency refundId processedEventIds refundStatus status")
+      .lean<PaymentDocument | null>();
+  }
+  if (!payment) return ignored;
+
+  if (payment.processedEventIds.includes(event.id)) {
+    return { ...ignored, outcome: "duplicate" };
+  }
+
+  const refundId = typeof refund.id === "string" && refund.id ? refund.id : null;
+  const expectedMinor = Math.round(payment.amount * 100);
+  const expectedCurrency = payment.currency.toLowerCase();
+  const actualCurrency = (refund.currency ?? "").toLowerCase();
+
+  if (!refundId) return ignored;
+
+  if (refund.amount !== expectedMinor || actualCurrency !== expectedCurrency) {
+    const recorded = await flagRefundManualReview({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+      recordRefundId: true,
+      reason:
+        refund.amount !== expectedMinor
+          ? `Stripe reported a partial or mismatched refund (${String(refund.amount)} of ${expectedMinor} ${expectedCurrency}). Full refund not confirmed; manual review required.`
+          : "Stripe refund currency does not match the stored payment; manual review required.",
+    });
+    return {
+      ...ignored,
+      outcome: recorded ? "refund_partial" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  const status = (refund.status ?? "").toLowerCase();
+
+  if (status === "succeeded") {
+    const result = await finalizeFullRefund({
+      paymentId: payment._id,
+      refundId,
+      eventId: event.id,
+      source: "webhook",
+    });
+    if (result.finalized) return { ...ignored, outcome: "refunded" };
+    if (result.alreadyRefunded) return { ...ignored, outcome: "duplicate" };
+    return ignored;
+  }
+
+  if (status === "failed" || status === "canceled") {
+    const updated = await recordFailedRefundEvent({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+    });
+    return {
+      ...ignored,
+      outcome: updated ? "refund_failed" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  if (status === "pending") {
+    const updated = await recordPendingRefundEvent({
+      paymentId: payment._id,
+      eventId: event.id,
+      refundId,
+      paymentAmount: payment.amount,
+    });
+    return {
+      ...ignored,
+      outcome: updated ? "refund_pending" : duplicateOrIgnored(payment, event.id),
+    };
+  }
+
+  return ignored;
+}
+
 /**
  * Processes a verified Stripe Checkout webhook event idempotently.
  */
@@ -411,6 +679,17 @@ export async function handleStripeWebhookEvent(
       eventType: event.type,
       outcome: "ignored",
     };
+  }
+
+  if (event.type === "charge.refunded") {
+    return handleChargeRefundedEvent(event, event.data.object as Stripe.Charge);
+  }
+  if (
+    event.type === "refund.created" ||
+    event.type === "refund.updated" ||
+    event.type === "refund.failed"
+  ) {
+    return handleRefundEvent(event, event.data.object as Stripe.Refund);
   }
 
   const session = event.data.object as Stripe.Checkout.Session;

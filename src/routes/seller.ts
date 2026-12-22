@@ -58,6 +58,19 @@ const profileUpdateSchema = z
     phone: phoneSchema.optional(),
     city: z.string().trim().max(60, "City name is too long").optional(),
     bio: z.string().trim().max(300, "Bio must be 300 characters or fewer").optional(),
+    // Business profile fields use the same bounds as seller application data.
+    businessName: z
+      .string()
+      .trim()
+      .min(2, "Business name must be at least 2 characters")
+      .max(100, "Business name must be 100 characters or fewer")
+      .optional(),
+    businessDescription: z
+      .string()
+      .trim()
+      .min(20, "Business description must be at least 20 characters")
+      .max(1000, "Business description must be 1000 characters or fewer")
+      .optional(),
     language: z.enum(["en", "bn"]).optional(),
     currency: z.enum(["BDT", "USD"]).optional(),
     // Avatars must be uploaded Cloudinary URLs (or legacy local uploads), or

@@ -18,6 +18,10 @@ export interface PublicSellerDto {
   /** Display location, e.g. "Dhaka, BD" or "Bangladesh". */
   location: string;
   bio: string;
+  /** Approved public business name (empty string when not set). */
+  businessName: string;
+  /** Approved public business description (empty string when not set). */
+  businessDescription: string;
   sellerStatus: "approved";
   /** ISO-8601 timestamp of when the seller joined. */
   memberSince: string | null;
@@ -58,6 +62,8 @@ interface PublicSellerRecord {
   image?: string | null;
   city?: string;
   bio?: string;
+  businessName?: string;
+  businessDescription?: string;
   role?: string;
   sellerStatus?: string;
   isBanned?: boolean;
@@ -166,7 +172,7 @@ export async function getPublicSellerProfile(
   // only to decide availability and are never returned verbatim except the
   // public "approved" status below.
   const user = await UserProfile.findById(sellerId)
-    .select("_id name image city bio role sellerStatus isBanned createdAt")
+    .select("_id name image city bio businessName businessDescription role sellerStatus isBanned createdAt")
     .lean<PublicSellerRecord | null>();
 
   if (
@@ -200,6 +206,8 @@ export async function getPublicSellerProfile(
     city,
     location: city ? `${city}, BD` : "Bangladesh",
     bio: user.bio?.trim() ?? "",
+    businessName: user.businessName?.trim() ?? "",
+    businessDescription: user.businessDescription?.trim() ?? "",
     sellerStatus: "approved",
     memberSince: toIso(user.createdAt),
     activeListings: total,

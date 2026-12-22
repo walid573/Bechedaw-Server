@@ -1,12 +1,22 @@
 import { Types } from "mongoose";
 import { Listing } from "../models/listing";
 import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus } from "../models/order";
-import { Payment, type PaymentDocument, type PaymentStatus } from "../models/payment";
+import {
+  Payment,
+  type PaymentDocument,
+  type PaymentStatus,
+  type RefundStatus,
+} from "../models/payment";
 import { UserProfile } from "../models/user";
 import {
   createPaginationMeta,
   type PaginationMeta,
 } from "../shared/http/envelope";
+import {
+  expireStalePendingOrders,
+  toShippingAddressDto,
+  type ShippingAddressDto,
+} from "./order";
 
 export { ORDER_STATUSES, type OrderStatus };
 
@@ -41,6 +51,10 @@ export interface AdminOrderPaymentDto {
   provider: string;
   transactionId: string | null;
   paidAt: string | null;
+  /** Separate refund lifecycle state (`none` when no refund exists). */
+  refundStatus: RefundStatus;
+  refundId: string | null;
+  refundedAt: string | null;
 }
 
 export interface AdminOrderDto {
@@ -48,6 +62,12 @@ export interface AdminOrderDto {
   orderNumber: string;
   createdAt: string;
   orderStatus: OrderStatus;
+  /** Snapshot address for admin oversight (admin DTOs only). */
+  shippingAddress: ShippingAddressDto | null;
+  confirmedAt: string | null;
+  shippedAt: string | null;
+  deliveredAt: string | null;
+  refundedAt: string | null;
   amount: number;
   currency: string;
   listing: AdminOrderListingDto | null;
@@ -62,10 +82,11 @@ export interface AdminOrdersPage {
     counts: {
       total: number;
       pending: number;
-      paid: number;
+      confirmed: number;
+      shipped: number;
       delivered: number;
-      failed: number;
       cancelled: number;
+      refunded: number;
     };
   };
 }
@@ -130,7 +151,15 @@ interface LeanListing {
 
 type LeanPayment = Pick<
   PaymentDocument,
-  "_id" | "status" | "provider" | "providerPaymentIntentId" | "providerSessionId" | "paidAt"
+  | "_id"
+  | "status"
+  | "provider"
+  | "providerPaymentIntentId"
+  | "providerSessionId"
+  | "paidAt"
+  | "refundStatus"
+  | "refundId"
+  | "refundedAt"
 >;
 
 function toParty(user: LeanUser | undefined): AdminOrderPartyDto | null {
@@ -150,6 +179,9 @@ function toPaymentSummary(payment: LeanPayment | undefined): AdminOrderPaymentDt
     provider: toProviderDisplay(payment.provider),
     transactionId: payment.providerPaymentIntentId ?? payment.providerSessionId ?? null,
     paidAt: toIso(payment.paidAt),
+    refundStatus: payment.refundStatus ?? "none",
+    refundId: payment.refundId ?? null,
+    refundedAt: toIso(payment.refundedAt),
   };
 }
 
@@ -172,6 +204,7 @@ export async function listAdminOrders(options: {
   page: number;
   limit: number;
 }): Promise<AdminOrdersPage> {
+  await expireStalePendingOrders({});
   const filter: Record<string, unknown> = {};
   // Counts share the search/date criteria but deliberately omit `status`.
   const countsFilter: Record<string, unknown> = {};
@@ -206,7 +239,7 @@ export async function listAdminOrders(options: {
   const sortOrder = options.sort === "oldest" ? 1 : -1;
   const skip = (options.page - 1) * options.limit;
 
-  const [total, docs, countTotal, pending, paid, delivered, failed, cancelled] = await Promise.all([
+  const [total, docs, countTotal, pending, confirmed, shipped, delivered, cancelled, refunded] = await Promise.all([
     Order.countDocuments(filter),
     Order.find(filter)
       .sort({ createdAt: sortOrder, _id: sortOrder })
@@ -215,10 +248,11 @@ export async function listAdminOrders(options: {
       .lean<OrderDocument[]>(),
     Order.countDocuments(countsFilter),
     Order.countDocuments({ ...countsFilter, status: "pending" }),
-    Order.countDocuments({ ...countsFilter, status: "paid" }),
+    Order.countDocuments({ ...countsFilter, status: "confirmed" }),
+    Order.countDocuments({ ...countsFilter, status: "shipped" }),
     Order.countDocuments({ ...countsFilter, status: "delivered" }),
-    Order.countDocuments({ ...countsFilter, status: "failed" }),
     Order.countDocuments({ ...countsFilter, status: "cancelled" }),
+    Order.countDocuments({ ...countsFilter, status: "refunded" }),
   ]);
 
   const listingIds = uniqueObjectIds(docs.map((order) => order.listingId));
@@ -240,7 +274,9 @@ export async function listAdminOrders(options: {
       : Promise.resolve([] as LeanUser[]),
     paymentIds.length > 0
       ? Payment.find({ _id: { $in: paymentIds } })
-          .select("_id status provider providerPaymentIntentId providerSessionId paidAt")
+          .select(
+            "_id status provider providerPaymentIntentId providerSessionId paidAt refundStatus refundId refundedAt",
+          )
           .lean<LeanPayment[]>()
       : Promise.resolve([] as LeanPayment[]),
   ]);
@@ -258,6 +294,11 @@ export async function listAdminOrders(options: {
       orderNumber: order.orderNumber,
       createdAt: toIso(order.createdAt) ?? new Date(0).toISOString(),
       orderStatus: order.status,
+      shippingAddress: toShippingAddressDto(order.shippingAddress),
+      confirmedAt: toIso(order.confirmedAt),
+      shippedAt: toIso(order.shippedAt),
+      deliveredAt: toIso(order.deliveredAt),
+      refundedAt: toIso(order.refundedAt),
       amount: order.amount,
       currency: order.currency,
       // Null when the referenced document was deleted (dangling ObjectId).
@@ -274,7 +315,7 @@ export async function listAdminOrders(options: {
     data,
     meta: {
       ...createPaginationMeta(options.page, options.limit, total),
-      counts: { total: countTotal, pending, paid, delivered, failed, cancelled },
+      counts: { total: countTotal, pending, confirmed, shipped, delivered, cancelled, refunded },
     },
   };
 }

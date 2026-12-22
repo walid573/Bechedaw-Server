@@ -6,6 +6,10 @@ import {
 import { UserProfile } from "../models/user";
 import { createNotification, NotificationType } from "./notifications";
 import {
+  toVerificationDocumentMetadataDto,
+  type SellerVerificationDocumentMetadata,
+} from "./seller-verification-document";
+import {
   AlreadyDecidedError,
   ConflictError,
   ForbiddenError,
@@ -33,6 +37,8 @@ export interface SellerApplicationOwnDto {
   submittedAt: string;
   reviewedAt: string | null;
   reason: string | null;
+  /** Safe metadata only; never exposes GridFS ids, bucket names or URLs. */
+  verificationDocument: SellerVerificationDocumentMetadata | null;
 }
 
 /** Shape returned to admins: applicant contact fields + application data. */
@@ -50,6 +56,8 @@ export interface AdminSellerApplicationDto {
   reviewedBy: string | null;
   reviewedAt: string | null;
   reason: string | null;
+  /** Safe metadata only; admins download via the admin-only document route. */
+  verificationDocument: SellerVerificationDocumentMetadata | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -121,7 +129,13 @@ function toApplicationDataDto(raw: unknown): SellerApplicationDataDto {
 function toOwnDto(
   doc: Pick<
     SellerApplicationDocument,
-    "_id" | "status" | "data" | "submittedAt" | "reviewedAt" | "reason"
+    | "_id"
+    | "status"
+    | "data"
+    | "submittedAt"
+    | "reviewedAt"
+    | "reason"
+    | "verificationDocument"
   >,
 ): SellerApplicationOwnDto {
   return {
@@ -131,6 +145,7 @@ function toOwnDto(
     submittedAt: toIso(doc.submittedAt) ?? new Date(0).toISOString(),
     reviewedAt: toIso(doc.reviewedAt),
     reason: doc.reason ?? null,
+    verificationDocument: toVerificationDocumentMetadataDto(doc.verificationDocument),
   };
 }
 
@@ -152,6 +167,7 @@ function toAdminDto(doc: PopulatedApplicationDoc): AdminSellerApplicationDto {
     reviewedBy: doc.reviewedBy ? String(doc.reviewedBy) : null,
     reviewedAt: toIso(doc.reviewedAt),
     reason: doc.reason ?? null,
+    verificationDocument: toVerificationDocumentMetadataDto(doc.verificationDocument),
     createdAt: toIso(doc.createdAt) ?? new Date(0).toISOString(),
     updatedAt: toIso(doc.updatedAt) ?? new Date(0).toISOString(),
   };
@@ -473,9 +489,18 @@ export async function approveSellerApplication(
     }
 
     try {
+      // The approved application becomes the canonical seller business profile.
+      const business = toApplicationDataDto(updated.data);
       const applicant = await UserProfile.findOneAndUpdate(
         { _id: existing.userId },
-        { $set: { role: "seller", sellerStatus: "approved" } },
+        {
+          $set: {
+            role: "seller",
+            sellerStatus: "approved",
+            businessName: business.businessName.trim(),
+            businessDescription: business.businessDescription.trim(),
+          },
+        },
         { returnDocument: "after", runValidators: true, session: session ?? null },
       ).lean();
       if (!applicant) throw new NotFoundError("Applicant profile");

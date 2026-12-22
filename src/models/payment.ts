@@ -10,6 +10,15 @@ export const PAYMENT_STATUSES = [
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
+/**
+ * Internal refund lifecycle (Milestone 3 Phase 2). Kept separate from
+ * `Payment.status` so a payment is never marked `refunded` until Stripe
+ * authoritatively confirms a full refund.
+ */
+export const REFUND_STATUSES = ["none", "processing", "succeeded", "failed"] as const;
+
+export type RefundStatus = (typeof REFUND_STATUSES)[number];
+
 export interface PaymentDocument {
   _id: mongoose.Types.ObjectId;
   orderId: mongoose.Types.ObjectId;
@@ -32,6 +41,20 @@ export interface PaymentDocument {
   failureReason: string | null;
   requiresManualReview: boolean;
   manualReviewReason: string | null;
+  manualReviewResolvedAt: Date | null;
+  /** Refund lifecycle state; absent on legacy rows (treated as "none"). */
+  refundStatus?: RefundStatus;
+  /** Stripe refund identifier (`re_...`); unique partial when a string. */
+  refundId: string | null;
+  /** Server-derived full refund amount in major units (BDT), copied from `amount`. */
+  refundAmount: number | null;
+  /** When an admin claimed the refund operation. */
+  refundRequestedAt: Date | null;
+  /** Admin who requested the refund (audit trail). */
+  refundRequestedBy: mongoose.Types.ObjectId | null;
+  refundFailedAt: Date | null;
+  /** Safe internal failure code — never raw provider error text. */
+  refundFailureReason: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -129,6 +152,41 @@ const paymentSchema = new Schema<PaymentDocument, PaymentModel>(
       type: String,
       default: null,
     },
+    manualReviewResolvedAt: {
+      type: Date,
+      default: null,
+    },
+    refundStatus: {
+      type: String,
+      enum: REFUND_STATUSES,
+      default: "none",
+    },
+    refundId: {
+      type: String,
+      default: null,
+    },
+    refundAmount: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    refundRequestedAt: {
+      type: Date,
+      default: null,
+    },
+    refundRequestedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "UserProfile",
+      default: null,
+    },
+    refundFailedAt: {
+      type: Date,
+      default: null,
+    },
+    refundFailureReason: {
+      type: String,
+      default: null,
+    },
   },
   { timestamps: true, collection: "payments" },
 );
@@ -184,6 +242,19 @@ paymentSchema.index(
 // General orderId lookups; existing orderId indexes are partial + unique only
 // for pending/paid payments.
 paymentSchema.index({ orderId: 1 }, { name: "orderId_all" });
+
+// Refund safeguards (Milestone 3 Phase 2): one stored payment can reference at
+// most one Stripe refund id; nulls are excluded. Refund-status filtering in the
+// admin payments queue uses a compound index mirroring status_createdAt.
+paymentSchema.index(
+  { refundId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { refundId: { $type: "string" } },
+    name: "refund_id_unique",
+  },
+);
+paymentSchema.index({ refundStatus: 1, createdAt: -1 }, { name: "refundStatus_createdAt" });
 
 export const Payment = model<PaymentDocument, PaymentModel>(
   "Payment",

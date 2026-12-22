@@ -9,6 +9,14 @@ export const NOTIFICATION_TYPES = [
   "seller_application_rejected",
   "new_order",
   "payment_success",
+  "payment_received",
+  "order_confirmed",
+  "order_shipped",
+  "order_delivered",
+  "order_cancelled",
+  "order_expired",
+  "refund_completed",
+  "order_refunded",
   "review_moderated",
 ] as const;
 
@@ -21,6 +29,14 @@ export const NotificationType = {
   SELLER_APPLICATION_REJECTED: "seller_application_rejected" as const,
   NEW_ORDER: "new_order" as const,
   PAYMENT_SUCCESS: "payment_success" as const,
+  PAYMENT_RECEIVED: "payment_received" as const,
+  ORDER_CONFIRMED: "order_confirmed" as const,
+  ORDER_SHIPPED: "order_shipped" as const,
+  ORDER_DELIVERED: "order_delivered" as const,
+  ORDER_CANCELLED: "order_cancelled" as const,
+  ORDER_EXPIRED: "order_expired" as const,
+  REFUND_COMPLETED: "refund_completed" as const,
+  ORDER_REFUNDED: "order_refunded" as const,
   REVIEW_MODERATED: "review_moderated" as const,
 } as const;
 

@@ -1,7 +1,11 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { success, failure } from "../shared/http/envelope";
-import { ProviderError } from "../shared/http/errors";
+import {
+  PROVIDER_PUBLIC_MESSAGES,
+  ProviderError,
+  formatProviderErrorForLog,
+} from "../shared/http/errors";
 import { asyncHandler } from "../shared/middleware/error-handler";
 import { authenticate } from "../shared/middleware/authenticate";
 import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller";
@@ -55,9 +59,11 @@ async function performAvatarUpload(
     secure_url = uploaded.secure_url;
     public_id = uploaded.public_id;
   } catch (error) {
-    throw new ProviderError(
-      `Cloudinary upload failed: ${error instanceof Error ? error.message : String(error)}`,
+    // Log provider details server-side only and return a fixed safe message.
+    console.error(
+      `[upload] Cloudinary avatar upload failed: ${formatProviderErrorForLog(error)}`,
     );
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.upload);
   }
 
   // The legacy `/avatars` route keeps its { path, url } response fields so the
@@ -144,9 +150,11 @@ router.post(
       secure_url = uploaded.secure_url;
       public_id = uploaded.public_id;
     } catch (error) {
-      throw new ProviderError(
-        `Cloudinary upload failed: ${error instanceof Error ? error.message : String(error)}`,
+      // Log provider details server-side only and return a fixed safe message.
+      console.error(
+        `[upload] Cloudinary listing image upload failed: ${formatProviderErrorForLog(error)}`,
       );
+      throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.upload);
     }
 
     res.json(

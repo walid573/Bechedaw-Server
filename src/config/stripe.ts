@@ -1,6 +1,9 @@
 import Stripe from "stripe";
 import { env } from "./env";
-import { ProviderError } from "../shared/http/errors";
+import {
+  PROVIDER_PUBLIC_MESSAGES,
+  ProviderError,
+} from "../shared/http/errors";
 
 export interface CheckoutSessionParams {
   mode: "payment";
@@ -27,6 +30,24 @@ export interface StripeCheckoutSessionResult {
   expires_at: number;
 }
 
+export interface StripeRefundResult {
+  id: string;
+  /** `pending` | `succeeded` | `failed` | `canceled` (or null when unknown). */
+  status: string | null;
+  /** Minor units (paisa) refunded by Stripe. */
+  amount: number;
+  currency: string;
+  paymentIntentId: string | null;
+  created: number | null;
+}
+
+export interface CreateRefundParams {
+  paymentIntentId: string;
+  /** Full refund amount in minor units (paisa), server-derived. */
+  amount: number;
+  metadata?: Record<string, string>;
+}
+
 export interface StripeGateway {
   createCheckoutSession(
     params: CheckoutSessionParams,
@@ -36,6 +57,11 @@ export interface StripeGateway {
     sessionId: string,
   ): Promise<{ id: string; status: string | null; url: string | null; expires_at: number }>;
   expireCheckoutSession(sessionId: string): Promise<void>;
+  /** Initiates a full refund using the stored PaymentIntent (idempotent). */
+  createRefund(
+    params: CreateRefundParams,
+    idempotencyKey: string,
+  ): Promise<StripeRefundResult>;
 }
 
 let cachedClient: Stripe | null = null;
@@ -52,9 +78,10 @@ export async function constructStripeWebhookEvent(
 ): Promise<Stripe.Event> {
   const secret = webhookSecretOverride ?? env.STRIPE_WEBHOOK_SECRET;
   if (!secret) {
-    throw new ProviderError(
-      "Stripe webhook verification is not configured (missing STRIPE_WEBHOOK_SECRET)",
+    console.error(
+      "[stripe] Webhook verification is not configured (missing STRIPE_WEBHOOK_SECRET)",
     );
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.generic);
   }
   return Stripe.webhooks.constructEventAsync(rawBody, signature, secret);
 }
@@ -71,14 +98,16 @@ export function setStripeWebhookSecretForTesting(secret: string | null): void {
 export function getStripeClient(): Stripe {
   const key = env.STRIPE_SECRET_KEY;
   if (!key) {
-    throw new ProviderError(
-      "Stripe test mode is not configured (missing STRIPE_SECRET_KEY)",
+    console.error(
+      "[stripe] Stripe test-mode client requested but STRIPE_SECRET_KEY is not configured",
     );
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.payment);
   }
   if (!key.startsWith("sk_test_")) {
-    throw new ProviderError(
-      "Only Stripe test-mode secret keys (sk_test_...) are permitted",
+    console.error(
+      "[stripe] Refusing to initialise Stripe client: configured key is not a test-mode secret key",
     );
+    throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.payment);
   }
 
   if (!cachedClient) {
@@ -126,6 +155,31 @@ export function getStripeGateway(): StripeGateway {
     },
     async expireCheckoutSession(sessionId) {
       await client.checkout.sessions.expire(sessionId);
+    },
+    async createRefund(params, idempotencyKey) {
+      const refund = await client.refunds.create(
+        {
+          payment_intent: params.paymentIntentId,
+          amount: params.amount,
+          ...(params.metadata ? { metadata: params.metadata } : {}),
+        },
+        { idempotencyKey },
+      );
+      const paymentIntent = refund.payment_intent;
+      const paymentIntentId =
+        typeof paymentIntent === "string"
+          ? paymentIntent
+          : typeof paymentIntent === "object" && paymentIntent !== null
+            ? paymentIntent.id
+            : null;
+      return {
+        id: refund.id,
+        status: refund.status ?? null,
+        amount: refund.amount,
+        currency: refund.currency,
+        paymentIntentId,
+        created: typeof refund.created === "number" ? refund.created : null,
+      };
     },
   };
 }

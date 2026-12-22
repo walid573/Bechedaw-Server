@@ -13,6 +13,7 @@ import {
   countListings,
   getActiveListingById,
   findListingById,
+  recordListingView,
   updateListing,
   deleteListing,
   type UpdateListingInput,
@@ -21,7 +22,7 @@ import { Category } from "../models/category";
 import { Listing } from "../models/listing";
 import { UserProfile } from "../models/user";
 import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
-import { NotFoundError, ForbiddenError, ConflictError } from "../shared/http/errors";
+import { NotFoundError, ForbiddenError, ConflictError, ValidationError } from "../shared/http/errors";
 
 const router = Router();
 
@@ -37,17 +38,59 @@ const conditions = ["new", "like_new", "good", "fair"] as const;
 
 const paramIdSchema = z.object({ id: objectIdString });
 
-const listQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(12),
-  category: z.string().min(1).optional(),
-  minPrice: z.coerce.number().min(0).optional(),
-  maxPrice: z.coerce.number().min(0).optional(),
-  condition: z.enum(conditions).optional(),
-  location: z.string().min(1).optional(),
-  sort: z.enum(["newest", "price_asc", "price_desc", "relevance"]).default("newest"),
-  q: z.string().min(1).optional(),
-});
+/**
+ * Normalizes repeated (`?category=a&category=b`) and comma-joined
+ * (`?category=a,b`) query values into a flat string array. Express parses
+ * repeated keys as arrays; the browse UI appends one param per selection.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toStringArray(input: unknown): unknown {
+  if (input === undefined || input === null) return input;
+  const values = Array.isArray(input) ? input : [input];
+  return values
+    .flatMap((value) => String(value).split(","))
+    .map((value) => value.trim())
+    .filter((value) => value.length > 0);
+}
+
+const listQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(12),
+    category: z.preprocess(
+      toStringArray,
+      z.array(z.string().min(1)).optional(),
+    ),
+    minPrice: z.coerce.number().min(0).optional(),
+    maxPrice: z.coerce.number().min(0).optional(),
+    condition: z.preprocess(
+      toStringArray,
+      z.array(z.enum(conditions)).optional(),
+    ),
+    location: z.string().min(1).optional(),
+    sort: z
+      .enum([
+        "newest",
+        "price_asc",
+        "price_desc",
+        "name_asc",
+        "name_desc",
+        "popularity",
+        "relevance",
+      ])
+      .default("newest"),
+    q: z.string().min(1).optional(),
+  })
+  .refine(
+    (data) =>
+      data.minPrice === undefined ||
+      data.maxPrice === undefined ||
+      data.minPrice <= data.maxPrice,
+    {
+      message: "minPrice must be less than or equal to maxPrice",
+      path: ["minPrice"],
+    },
+  );
 
 const createListingSchema = z
   .object({
@@ -123,6 +166,51 @@ async function getOptionalViewer(req: Request): Promise<AuthUser | null> {
   }
 }
 
+/** Escapes a literal string for safe use inside an anchored RegExp. */
+function escapeRegExpLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Builds an anchored, case-insensitive location matcher. Only two spellings
+ * are unified (Chattogram/Chittagong); everything else must match the stored
+ * location exactly (apart from case), so stored free-text locations keep
+ * working without broad substring matching.
+ */
+function locationFilterPattern(location: string): RegExp {
+  const normalized = location.trim().toLowerCase();
+  if (normalized === "chattogram" || normalized === "chittagong") {
+    return /^\s*(chattogram|chittagong)\s*$/i;
+  }
+  return new RegExp(`^\\s*${escapeRegExpLiteral(location.trim())}\\s*$`, "i");
+}
+
+/**
+ * Deduplication identity for popularity view recording. The Next.js proxy
+ * forwards a per-browser `x-viewer-key`; signed-in callers key by subject;
+ * everyone else falls back to source IP. This is a best-effort inflation
+ * guard only — never a security boundary.
+ */
+async function listingViewerKey(req: Request): Promise<string> {
+  const forwardedKey = req.headers["x-viewer-key"];
+  if (typeof forwardedKey === "string" && forwardedKey.trim().length > 0) {
+    return `k:${forwardedKey.trim().slice(0, 128)}`;
+  }
+
+  const header = req.headers.authorization;
+  if (header?.startsWith("Bearer ")) {
+    try {
+      const payload = await verifyBetterAuthJwt(header.slice("Bearer ".length).trim());
+      const subject = String(payload.sub ?? "").trim();
+      if (subject) return `u:${subject}`;
+    } catch {
+      // Fall through to IP-based keying.
+    }
+  }
+
+  return `ip:${req.ip ?? "unknown"}`;
+}
+
 /**
  * A listing that has been referenced by an order, payment, or review must not
  * be hard-deleted (historical records are retained per doc 03 §5).
@@ -153,18 +241,22 @@ router.get(
 
     const filter: Record<string, unknown> = { status: "active" };
 
-    if (category) {
-      const categoryDoc = await Category.findOne({ slug: category }).select("_id").lean();
-      if (!categoryDoc) {
-        res.json({
-          success: true,
-          message: "OK",
-          data: [],
-          meta: { page, limit, total: 0, totalPages: 0, hasNext: false },
-        });
-        return;
+    if (category && category.length > 0) {
+      const categoryDocs = await Category.find({ slug: { $in: category } })
+        .select("_id slug")
+        .lean<Array<{ _id: unknown; slug?: string }>>();
+      const foundSlugs = new Set(categoryDocs.map((doc) => doc.slug));
+      const unknownSlugs = category.filter((slug) => !foundSlugs.has(slug));
+      if (unknownSlugs.length > 0) {
+        // Never silently return an empty page for a mistyped/stale slug:
+        // surface a validation error the client can distinguish from
+        // genuinely zero matching listings.
+        throw new ValidationError(
+          `Unknown category: ${unknownSlugs.join(", ")}`,
+          { unknownSlugs },
+        );
       }
-      filter.categoryId = categoryDoc._id;
+      filter.categoryId = { $in: categoryDocs.map((doc) => doc._id) };
     }
 
     if (minPrice !== undefined || maxPrice !== undefined) {
@@ -174,19 +266,32 @@ router.get(
       filter.price = priceFilter;
     }
 
-    if (condition) filter.condition = condition;
-    if (location) filter.location = location;
+    if (condition && condition.length > 0) {
+      filter.condition = { $in: condition };
+    }
+    if (location) filter.location = locationFilterPattern(location);
     if (q) filter.$text = { $search: q };
 
-    let sortOption: Record<string, SortOrder> = { createdAt: -1 };
-    if (sort === "price_asc") sortOption = { price: 1 };
-    else if (sort === "price_desc") sortOption = { price: -1 };
-    else if (sort === "relevance" && q) {
+    let sortOption: Record<string, SortOrder> = { createdAt: -1, _id: -1 };
+    let collation: { locale: string; strength: number } | undefined;
+    if (sort === "price_asc") {
+      sortOption = { price: 1, createdAt: -1, _id: -1 };
+    } else if (sort === "price_desc") {
+      sortOption = { price: -1, createdAt: -1, _id: -1 };
+    } else if (sort === "name_asc") {
+      sortOption = { title: 1, _id: -1 };
+      collation = { locale: "en", strength: 2 };
+    } else if (sort === "name_desc") {
+      sortOption = { title: -1, _id: -1 };
+      collation = { locale: "en", strength: 2 };
+    } else if (sort === "popularity") {
+      sortOption = { views: -1, createdAt: -1, _id: -1 };
+    } else if (sort === "relevance" && q) {
       sortOption = { score: { $meta: "textScore" } } as unknown as Record<string, SortOrder>;
     }
 
     const [listings, total] = await Promise.all([
-      listActiveListings(filter, sortOption, page, limit),
+      listActiveListings(filter, sortOption, page, limit, { collation }),
       countListings(filter),
     ]);
 
@@ -240,6 +345,33 @@ router.get(
       success: true,
       message: "OK",
       data: toSafeListing(nonActive as object),
+    });
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* POST /api/v1/listings/:id/view — popularity recording (public)      */
+/* ------------------------------------------------------------------ */
+
+// Records one deduplicated view for an active listing. Fired by the listing
+// detail page client component (once per visit) via the Next.js proxy —
+// never by list fetches, server renders, or previews, so internal data
+// reads cannot inflate counts. The view count itself is not writable any
+// other way: create/update schemas are strict and reject `views`.
+router.post(
+  "/:id/view",
+  validate({ params: paramIdSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.validatedParams as z.infer<typeof paramIdSchema>;
+    const viewerKey = await listingViewerKey(req);
+    const recorded = await recordListingView(id, viewerKey);
+    if (!recorded) {
+      throw new NotFoundError("Listing not found");
+    }
+    res.json({
+      success: true,
+      message: recorded.counted ? "Listing view recorded" : "Listing view already counted",
+      data: { id, views: recorded.views, counted: recorded.counted },
     });
   }),
 );

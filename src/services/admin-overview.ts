@@ -32,6 +32,7 @@ import {
   type MarketplaceUser,
   type UserRole,
 } from "../models/user";
+import { expireStalePendingOrders } from "./order";
 
 /* ------------------------------------------------------------------ */
 /* Public payload                                                      */
@@ -58,10 +59,11 @@ export interface AdminOverviewListings {
 export interface AdminOverviewOrders {
   total: number;
   pending: number;
-  paid: number;
+  confirmed: number;
+  shipped: number;
   delivered: number;
-  failed: number;
   cancelled: number;
+  refunded: number;
 }
 
 export interface AdminOverviewPayments {
@@ -71,6 +73,8 @@ export interface AdminOverviewPayments {
   failed: number;
   expired: number;
   refunded: number;
+  /** Payments with a Stripe refund request currently `processing`. */
+  refundProcessing: number;
   requiresManualReview: number;
 }
 
@@ -82,10 +86,26 @@ export interface AdminOverviewSellerApplications {
 }
 
 export interface AdminOverviewRevenue {
-  /** Sum of `orders.amount` for orders in `paid` or `delivered` state. */
+  /**
+   * Sum of `orders.amount` for orders in confirmed/shipped/delivered state
+   * (cancelled and refunded orders are excluded).
+   */
   grossOrderAmount: number;
-  /** Sum of `payments.amount` for payments the gateway settled. */
+  /**
+   * Gross paid amount: sum of `payments.amount` for payments the gateway
+   * settled — status `paid` or `refunded`. Pending/failed/expired excluded.
+   */
+  grossPaidAmount: number;
+  /** Confirmed full-refund amount (payments with status `refunded`). */
+  refundedAmount: number;
+  /** Net retained amount: `grossPaidAmount - refundedAmount`. */
+  netRetainedAmount: number;
+  /**
+   * Legacy alias of `netRetainedAmount` (sum of `payments.amount` still in
+   * `paid` status). Refunded payments never count as retained revenue.
+   */
   settledPaymentAmount: number;
+  /** Legacy alias of `refundedAmount`. */
   refundedPaymentAmount: number;
   currency: string;
 }
@@ -228,7 +248,11 @@ interface OrderStatsFacets {
 interface PaymentStatsFacets {
   byStatus: Array<{ _id: PaymentStatus | null; count: number }>;
   manualReview: Array<{ _id: null; count: number }>;
+  refundProcessing: Array<{ _id: null; count: number }>;
+  /** Grouped by status for paid/refunded payment amounts (gross & net). */
   settled: Array<{ _id: PaymentStatus; amount: number }>;
+  /** Confirmed refunded amount (`refundAmount` when present, else `amount`). */
+  refunds: Array<{ _id: null; amount: number }>;
 }
 
 interface SellerApplicationStatsFacets {
@@ -247,6 +271,12 @@ const LISTING_STATUSES = ["active", "pending", "sold", "rejected"] as const;
 /* ------------------------------------------------------------------ */
 
 export async function getAdminOverview(): Promise<AdminOverviewPayload> {
+  // Lazily expire stale unpaid pending orders first (bounded, race-safe via
+  // the existing order-expiry service) so order/payment counts and revenue
+  // aggregates never include policy-expired pending records. Paid orders are
+  // preserved by the expiry service.
+  await expireStalePendingOrders({});
+
   const now = new Date();
   const monthBuckets = buildMonthBuckets(now);
   const windowStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
@@ -321,7 +351,7 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
         $facet: {
           byStatus: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
           revenue: [
-            { $match: { status: { $in: ["paid", "delivered"] } } },
+            { $match: { status: { $in: ["confirmed", "shipped", "delivered"] } } },
             { $group: { _id: null, total: { $sum: "$amount" } } },
           ],
           byMonth: [
@@ -338,7 +368,7 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
                 revenue: {
                   $sum: {
                     $cond: [
-                      { $in: ["$status", ["paid", "delivered"]] },
+                      { $in: ["$status", ["confirmed", "shipped", "delivered"]] },
                       "$amount",
                       0,
                     ],
@@ -359,9 +389,22 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
             { $match: { requiresManualReview: true } },
             { $group: { _id: null, count: { $sum: 1 } } },
           ],
+          refundProcessing: [
+            { $match: { refundStatus: "processing" } },
+            { $group: { _id: null, count: { $sum: 1 } } },
+          ],
           settled: [
             { $match: { status: { $in: ["paid", "refunded"] } } },
             { $group: { _id: "$status", amount: { $sum: "$amount" } } },
+          ],
+          refunds: [
+            { $match: { status: "refunded" } },
+            {
+              $group: {
+                _id: null,
+                amount: { $sum: { $ifNull: ["$refundAmount", "$amount"] } },
+              },
+            },
           ],
         },
       },
@@ -522,10 +565,11 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
   const orders: AdminOverviewOrders = {
     total: Object.values(ordersByStatus).reduce((sum, count) => sum + count, 0),
     pending: ordersByStatus.pending,
-    paid: ordersByStatus.paid,
+    confirmed: ordersByStatus.confirmed,
+    shipped: ordersByStatus.shipped,
     delivered: ordersByStatus.delivered,
-    failed: ordersByStatus.failed,
     cancelled: ordersByStatus.cancelled,
+    refunded: ordersByStatus.refunded,
   };
 
   /* ---------------------------------------------------------------- */
@@ -546,14 +590,21 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
     failed: paymentsByStatus.failed,
     expired: paymentsByStatus.expired,
     refunded: paymentsByStatus.refunded,
+    refundProcessing: paymentStats[0]?.refundProcessing[0]?.count ?? 0,
     requiresManualReview: paymentStats[0]?.manualReview[0]?.count ?? 0,
   };
 
   const settledRows = paymentStats[0]?.settled ?? [];
-  const settledPaymentAmount =
-    settledRows.find((row) => row._id === "paid")?.amount ?? 0;
-  const refundedPaymentAmount =
+  // `settled` covers paid + refunded payments, including legacy `refunded`
+  // rows without a refundStatus. Never counts pending/failed/expired.
+  const paidOnlyAmount = settledRows.find((row) => row._id === "paid")?.amount ?? 0;
+  const refundedStatusAmount =
     settledRows.find((row) => row._id === "refunded")?.amount ?? 0;
+  const grossPaidAmount = paidOnlyAmount + refundedStatusAmount;
+  const refundedAmount = paymentStats[0]?.refunds[0]?.amount ?? refundedStatusAmount;
+  const netRetainedAmount = Math.max(0, grossPaidAmount - refundedAmount);
+  const settledPaymentAmount = paidOnlyAmount;
+  const refundedPaymentAmount = refundedAmount;
 
   /* ---------------------------------------------------------------- */
   /* Seller applications                                               */
@@ -695,6 +746,9 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
     reviews,
     revenue: {
       grossOrderAmount: orderStats[0]?.revenue[0]?.total ?? 0,
+      grossPaidAmount,
+      refundedAmount,
+      netRetainedAmount,
       settledPaymentAmount,
       refundedPaymentAmount,
       currency: "BDT",

@@ -2,9 +2,15 @@ import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { MongoClient } from "mongodb";
 import { jwt } from "better-auth/plugins/jwt";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { env } from "./env";
 import { buildConnectionUri, getDatabaseName } from "./mongoose";
 import { ensureMarketplaceProfile } from "../services/user-profile";
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  passwordPolicyError,
+} from "../shared/validation/password";
 
 // Better Auth uses its own native MongoClient (separate from Mongoose), but
 // reuses the same placeholder-resolved URI and database name.
@@ -21,8 +27,38 @@ export const auth = betterAuth({
 
   emailAndPassword: {
     enabled: true,
-    minPasswordLength: 8,
-    maxPasswordLength: 128,
+    minPasswordLength: PASSWORD_MIN_LENGTH,
+    maxPasswordLength: PASSWORD_MAX_LENGTH,
+  },
+
+  // Authoritative server-side password policy. Runs before BetterAuth handles
+  // signup or any credential-setting route so direct API calls cannot bypass
+  // the complexity rules displayed by the signup UI. Sign-in is not affected:
+  // pre-existing accounts keep working with their current passwords.
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      let candidate: unknown;
+      if (ctx.path === "/sign-up/email") {
+        candidate = (ctx.body as { password?: unknown } | undefined)?.password;
+      } else if (
+        ctx.path === "/change-password" ||
+        ctx.path === "/reset-password" ||
+        ctx.path === "/set-password"
+      ) {
+        candidate = (ctx.body as { newPassword?: unknown } | undefined)?.newPassword;
+      } else {
+        return;
+      }
+
+      if (typeof candidate !== "string") return;
+      const policyError = passwordPolicyError(candidate);
+      if (policyError) {
+        throw APIError.from("BAD_REQUEST", {
+          message: policyError,
+          code: "PASSWORD_POLICY_VIOLATION",
+        });
+      }
+    }),
   },
 
   user: {

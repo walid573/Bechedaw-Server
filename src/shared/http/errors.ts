@@ -100,11 +100,91 @@ export class InternalError extends AppError {
 }
 
 /**
- * 502 - Bad Gateway: External service failure
+ * Fixed, client-safe messages for external provider failures (Stripe,
+ * Cloudinary, Gemini, Groq). Raw provider SDK output must never be placed in
+ * a ProviderError or returned to API clients — detailed failures are logged
+ * server-side only via `formatProviderErrorForLog`.
+ */
+export const PROVIDER_PUBLIC_MESSAGES = {
+  payment: "We couldn't start secure checkout right now. Please try again in a moment.",
+  upload: "We couldn't upload your image right now. Please try again.",
+  ai: "The shopping assistant is temporarily unavailable. Please try again later.",
+  generic: "A service provider is temporarily unavailable. Please try again in a moment.",
+} as const;
+
+export type ProviderPublicMessage =
+  (typeof PROVIDER_PUBLIC_MESSAGES)[keyof typeof PROVIDER_PUBLIC_MESSAGES];
+
+const SAFE_PROVIDER_MESSAGES: ReadonlySet<string> = new Set(
+  Object.values(PROVIDER_PUBLIC_MESSAGES),
+);
+
+/**
+ * Redacts credentials, tokens and key-like values from text before it is
+ * written to server logs. Never pass raw secrets to log helpers.
+ */
+export function redactSecretsForLog(value: string): string {
+  return value
+    .replace(/\b(sk|rk|pk)_(test|live)_[A-Za-z0-9]+/g, "$1_$2_[REDACTED]")
+    .replace(/\bwhsec_[A-Za-z0-9]+/g, "whsec_[REDACTED]")
+    .replace(/\bgsk_[A-Za-z0-9]+/g, "gsk_[REDACTED]")
+    .replace(/\bAIza[0-9A-Za-z_-]+/g, "AIza[REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [REDACTED]")
+    .replace(/([?&](?:key|api_key|apikey|token|secret)=)[^&\s]+/gi, "$1[REDACTED]")
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_JWT]");
+}
+
+/**
+ * Builds a single-line, secret-redacted description of a provider error for
+ * server-side logs. Only error name/type/code and a truncated message are
+ * included; never request headers, payloads or credentials.
+ */
+export function formatProviderErrorForLog(error: unknown): string {
+  let detail: string;
+  if (error instanceof Error) {
+    const withMeta = error as Error & {
+      type?: unknown;
+      code?: unknown;
+      statusCode?: unknown;
+    };
+    const parts = [withMeta.name || "Error"];
+    if (typeof withMeta.type === "string" && withMeta.type.length > 0) {
+      parts.push(withMeta.type);
+    }
+    if (
+      typeof withMeta.statusCode === "number" ||
+      typeof withMeta.statusCode === "string"
+    ) {
+      parts.push(`status=${String(withMeta.statusCode)}`);
+    } else if (
+      typeof withMeta.code === "number" ||
+      typeof withMeta.code === "string"
+    ) {
+      parts.push(`code=${String(withMeta.code)}`);
+    }
+    detail = redactSecretsForLog(`${parts.join(" ")}: ${withMeta.message}`);
+  } else {
+    detail = redactSecretsForLog(String(error));
+  }
+  return detail.length > 500 ? `${detail.slice(0, 500)}…` : detail;
+}
+
+/**
+ * 502 - Bad Gateway: External service failure.
+ *
+ * The message is restricted to a fixed allowlist of client-safe strings so a
+ * raw provider error can never reach an API response, even if a caller wraps
+ * one by mistake. Unknown messages fall back to the generic provider message.
  */
 export class ProviderError extends AppError {
-  constructor(message: string, details?: Record<string, unknown>) {
-    super(message, 502, "PROVIDER_ERROR", details);
+  constructor(
+    message: string = PROVIDER_PUBLIC_MESSAGES.generic,
+    details?: Record<string, unknown>
+  ) {
+    const safeMessage = SAFE_PROVIDER_MESSAGES.has(message)
+      ? message
+      : PROVIDER_PUBLIC_MESSAGES.generic;
+    super(safeMessage, 502, "PROVIDER_ERROR", details);
     Object.setPrototypeOf(this, ProviderError.prototype);
   }
 }

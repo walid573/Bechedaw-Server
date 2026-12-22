@@ -2,9 +2,15 @@ import { Types } from "mongoose";
 import { Category } from "../models/category";
 import { Listing, type ListingDocument } from "../models/listing";
 import { Order, type OrderDocument, type OrderStatus } from "../models/order";
+import { Payment, type PaymentStatus } from "../models/payment";
 import { UserProfile, type SellerStatus } from "../models/user";
 import { NotFoundError } from "../shared/http/errors";
 import { type AuthUser } from "../shared/middleware/auth";
+import {
+  expireStalePendingOrders,
+  toShippingAddressDto,
+  type ShippingAddressDto,
+} from "./order";
 
 const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
 const AVATAR_PLACEHOLDER = "/avatar-demo.svg";
@@ -36,6 +42,10 @@ export interface SellerProfilePayload {
   /** Display location, e.g. "Dhaka, BD" or "Bangladesh". */
   location: string;
   bio: string;
+  /** Approved business name; empty string when not set. */
+  businessName: string;
+  /** Approved business description; empty string when not set. */
+  businessDescription: string;
   avatar: string;
   /** ISO-8601 timestamp of when the marketplace profile was created. */
   memberSince: string;
@@ -50,6 +60,8 @@ export interface SellerProfileUpdateInput {
   phone?: string;
   city?: string;
   bio?: string;
+  businessName?: string;
+  businessDescription?: string;
   language?: "en" | "bn";
   currency?: "BDT" | "USD";
   /** Empty string removes the custom avatar (falls back to the placeholder). */
@@ -116,10 +128,16 @@ export interface SellerOrderPayload {
   id: string;
   orderNumber: string;
   status: OrderStatus;
+  /** Separate payment lifecycle state (null until a payment attempt exists). */
+  paymentStatus: PaymentStatus | null;
+  /** Snapshot address for fulfilling this order (owning seller only). */
+  shippingAddress: ShippingAddressDto | null;
   amount: number;
   currency: "BDT";
   placedAt: string;
   paidAt: string | null;
+  confirmedAt: string | null;
+  shippedAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
   listing: {
@@ -184,6 +202,8 @@ interface ProfileDoc {
   phone?: string
   city?: string
   bio?: string
+  businessName?: string
+  businessDescription?: string
   image?: string | null
   sellerStatus?: SellerStatus
   isBanned?: boolean
@@ -200,7 +220,7 @@ interface ProfileDoc {
 export async function buildSellerProfile(user: AuthUser): Promise<SellerProfilePayload> {
   const [profileDoc, locationDoc] = await Promise.all([
     UserProfile.findById(user._id)
-      .select("name email phone city bio image sellerStatus isBanned language currency createdAt")
+      .select("name email phone city bio businessName businessDescription image sellerStatus isBanned language currency createdAt")
       .lean<ProfileDoc>(),
     Listing.findOne({ sellerId: user._id, location: { $nin: [null, ""] } })
       .sort({ createdAt: -1 })
@@ -230,6 +250,8 @@ export async function buildSellerProfile(user: AuthUser): Promise<SellerProfileP
     city,
     location,
     bio: profileDoc?.bio ?? "",
+    businessName: profileDoc?.businessName ?? "",
+    businessDescription: profileDoc?.businessDescription ?? "",
     avatar: profileDoc?.image?.trim() || AVATAR_PLACEHOLDER,
     memberSince,
     sellerStatus: profileDoc?.sellerStatus ?? user.sellerStatus,
@@ -253,6 +275,10 @@ export async function updateSellerProfile(
   if (input.phone !== undefined) update.phone = input.phone.trim();
   if (input.city !== undefined) update.city = input.city.trim();
   if (input.bio !== undefined) update.bio = input.bio.trim();
+  if (input.businessName !== undefined) update.businessName = input.businessName.trim();
+  if (input.businessDescription !== undefined) {
+    update.businessDescription = input.businessDescription.trim();
+  }
   if (input.language !== undefined) update.language = input.language;
   if (input.currency !== undefined) update.currency = input.currency;
   if (input.image !== undefined) update.image = input.image.trim() || null;
@@ -290,6 +316,12 @@ function buildMonthBuckets(now: Date): Array<{ key: string; label: string }> {
  */
 export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboardPayload> {
   const sellerId = new Types.ObjectId(user._id);
+  // Lazily expire this seller's stale unpaid pending orders first (bounded,
+  // race-safe via the existing order-expiry service) so pending KPI counts and
+  // recent orders never include policy-expired pending records. Paid orders
+  // awaiting confirmation are preserved.
+  await expireStalePendingOrders({ sellerId });
+
   const now = new Date();
   const monthBuckets = buildMonthBuckets(now);
   const windowStart = new Date(
@@ -314,7 +346,7 @@ export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboar
     Order.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
     Listing.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
     Order.aggregate<{ _id: string; revenue: number }>([
-      { $match: { sellerId, status: { $in: ["paid", "delivered"] } } },
+      { $match: { sellerId, status: { $in: ["confirmed", "shipped", "delivered"] } } },
       { $addFields: { revenueAt: { $ifNull: ["$paidAt", "$createdAt"] } } },
       { $match: { revenueAt: { $gte: windowStart } } },
       {
@@ -445,13 +477,14 @@ export async function getSellerListings(
 
 /**
  * Orders placed on the seller's listings for `GET /sellers/me/orders`.
- * Includes every status (pending / paid / delivered / failed / cancelled).
+ * Includes every lifecycle status (pending / confirmed / shipped / delivered / cancelled / refunded).
  */
 export async function getSellerOrders(
   user: AuthUser,
   options: { status?: OrderStatus; page: number; limit: number },
 ): Promise<{ data: SellerOrdersPayload; meta: PaginationMeta }> {
   const sellerId = new Types.ObjectId(user._id);
+  await expireStalePendingOrders({ sellerId });
   const filter: Record<string, unknown> = { sellerId };
   if (options.status) filter.status = options.status;
 
@@ -482,6 +515,19 @@ export async function getSellerOrders(
     .select("name")
     .lean<Array<{ _id: Types.ObjectId; name: string }>>();
 
+  const paymentDocs = await Payment.find({
+    _id: {
+      $in: uniqueIds(
+        docs
+          .map((order: OrderDocument) => order.paymentId)
+          .filter((id): id is Types.ObjectId => !!id),
+      ),
+    },
+  })
+    .select("status")
+    .lean<Array<{ _id: Types.ObjectId; status: PaymentStatus }>>();
+  const paymentStatusById = new Map(paymentDocs.map((p) => [String(p._id), p.status]));
+
   const listingById = new Map(listingDocs.map((listing) => [String(listing._id), listing]));
   const buyerNameById = new Map(buyerDocs.map((buyer) => [String(buyer._id), buyer.name]));
   const categoryNameById = new Map(
@@ -498,6 +544,10 @@ export async function getSellerOrders(
       id: String(order._id),
       orderNumber: order.orderNumber,
       status: order.status,
+      paymentStatus: order.paymentId
+        ? (paymentStatusById.get(String(order.paymentId)) ?? null)
+        : null,
+      shippingAddress: toShippingAddressDto(order.shippingAddress),
       amount: order.amount,
       currency: "BDT",
       placedAt:
@@ -505,6 +555,8 @@ export async function getSellerOrders(
           ? order.createdAt.toISOString()
           : new Date(order.createdAt).toISOString(),
       paidAt: toIso(order.paidAt),
+      confirmedAt: toIso(order.confirmedAt),
+      shippedAt: toIso(order.shippedAt),
       deliveredAt: toIso(order.deliveredAt),
       cancelledAt: toIso(order.cancelledAt),
       listing: {

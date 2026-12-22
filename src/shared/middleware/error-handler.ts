@@ -41,10 +41,29 @@ export function errorHandler(
     "INTERNAL_ERROR"
   );
 
-  if (isAppError(err)) {
+  if (err instanceof ProviderError) {
+    // Provider failures always use a fixed, client-safe message (ProviderError
+    // enforces the allowlist in its constructor). This branch also keeps them
+    // out of the generic Error branch below, which returns raw messages and
+    // stack traces in development. Raw provider details are logged only at the
+    // point of failure.
+    statusCode = err.statusCode;
+    errorResponse = failure(err.message, err.code, err.details);
+  } else if (isAppError(err)) {
     // Known operational errors - use their status codes and codes
     statusCode = err.statusCode;
     errorResponse = failure(err.message, err.code, err.details);
+  } else if (
+    err &&
+    typeof err === "object" &&
+    (err as { type?: unknown }).type === "entity.too.large"
+  ) {
+    // Body-parser payload limit (e.g. verification document > 4 MB).
+    statusCode = 413;
+    errorResponse = failure(
+      "Uploaded file is too large. The maximum size is 4 MB.",
+      "PAYLOAD_TOO_LARGE",
+    );
   } else if (err instanceof Error) {
     // Unknown errors - log the stack trace in development
     console.error("❌ Unexpected error:", err);

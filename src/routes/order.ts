@@ -8,11 +8,13 @@ import { success } from "../shared/http/envelope";
 import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
 import {
   cancelOrder,
+  confirmDelivery,
+  confirmOrder,
   createOrder,
   getBuyerOrderSummary,
   getOrderById,
   listBuyerOrders,
-  markOrderDelivered,
+  shipOrder,
   ORDER_STATUSES,
   type OrderStatus,
 } from "../services/order";
@@ -28,11 +30,65 @@ const objectIdString = z
   .string()
   .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
 
+// Shipping address snapshot collected before order creation. Server-managed
+// order fields (amount, seller, status, payment) are never accepted here.
+const phoneSchema = z
+  .string()
+  .trim()
+  .min(1, "Phone number is required")
+  .max(24, "Phone number must be 24 characters or fewer")
+  .refine(
+    (value) => {
+      if (!/^\+?[0-9\s\-()]+$/.test(value)) return false;
+      const digits = value.replace(/\D/g, "");
+      return digits.length >= 10 && digits.length <= 15;
+    },
+    { message: "Enter a valid phone number (10-15 digits)" },
+  );
+
+const optionalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((value) => (value && value.length > 0 ? value : null));
+
+const shippingAddressSchema = z
+  .object({
+    recipientName: z
+      .string()
+      .trim()
+      .min(2, "Recipient name must be at least 2 characters")
+      .max(80, "Recipient name must be 80 characters or fewer"),
+    phone: phoneSchema,
+    streetAddress: z
+      .string()
+      .trim()
+      .min(3, "Street address is required")
+      .max(300, "Street address must be 300 characters or fewer"),
+    city: z
+      .string()
+      .trim()
+      .min(2, "City must be at least 2 characters")
+      .max(60, "City must be 60 characters or fewer"),
+    district: z
+      .string()
+      .trim()
+      .min(2, "District must be at least 2 characters")
+      .max(60, "District must be 60 characters or fewer"),
+    postalCode: optionalText(20),
+    deliveryInstructions: optionalText(500),
+  })
+  .strict();
+
 // Strict: reject client-supplied buyerId, sellerId, amount, currency, status,
-// orderNumber, paymentId, paidAt, deliveredAt, cancelledAt, or any extra field.
+// orderNumber, paymentId, paidAt, confirmedAt, shippedAt, deliveredAt,
+// cancelledAt, or any extra field. Only listingId + shippingAddress accepted.
 const createOrderSchema = z
   .object({
     listingId: objectIdString,
+    shippingAddress: shippingAddressSchema,
   })
   .strict();
 
@@ -65,8 +121,10 @@ router.post(
   validate({ body: createOrderSchema }),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = req.user as AuthUser;
-    const { listingId } = req.validatedBody as z.infer<typeof createOrderSchema>;
-    const order = await createOrder(listingId, user);
+    const { listingId, shippingAddress } = req.validatedBody as z.infer<
+      typeof createOrderSchema
+    >;
+    const order = await createOrder(listingId, user, shippingAddress);
     res.status(201).json(success(order, "Order created successfully"));
   }),
 );
@@ -125,16 +183,45 @@ router.post(
   }),
 );
 
-// POST /api/v1/orders/:id/deliver — owning seller only (paid → delivered)
+// POST /api/v1/orders/:id/confirm — owning seller confirms a paid order
+// (pending → confirmed; listing committed active → sold)
 router.post(
-  "/:id/deliver",
+  "/:id/confirm",
   authenticate,
   validate({ params: orderIdParamsSchema }),
   asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     const user = req.user as AuthUser;
     const { id } = req.validatedParams as z.infer<typeof orderIdParamsSchema>;
-    const data = await markOrderDelivered(id, user);
-    res.json(success(data, "Order marked as delivered"));
+    const data = await confirmOrder(id, user);
+    res.json(success(data, "Order confirmed successfully"));
+  }),
+);
+
+// POST /api/v1/orders/:id/ship — owning seller ships a confirmed order
+router.post(
+  "/:id/ship",
+  authenticate,
+  validate({ params: orderIdParamsSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const { id } = req.validatedParams as z.infer<typeof orderIdParamsSchema>;
+    const data = await shipOrder(id, user);
+    res.json(success(data, "Order shipped successfully"));
+  }),
+);
+
+// POST /api/v1/orders/:id/confirm-delivery — owning buyer confirms receipt
+// of a shipped order (shipped → delivered). Sellers can no longer mark
+// orders delivered themselves; there is intentionally no deliver route.
+router.post(
+  "/:id/confirm-delivery",
+  authenticate,
+  validate({ params: orderIdParamsSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const { id } = req.validatedParams as z.infer<typeof orderIdParamsSchema>;
+    const data = await confirmDelivery(id, user);
+    res.json(success(data, "Order delivery confirmed"));
   }),
 );
 

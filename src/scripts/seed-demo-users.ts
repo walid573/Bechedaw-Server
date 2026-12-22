@@ -9,7 +9,11 @@ import {
 import { UserProfile, type SellerStatus, type UserRole } from "../models/user";
 
 // Must match the demo credentials shown on the client /signin page.
-const DEMO_PASSWORD = "bechedaw123";
+// Complies with the server-enforced password policy (8–128 chars, at least
+// one uppercase and one lowercase letter) so new demo users can be created
+// through `auth.api.signUpEmail` (its sign-up hook enforces the policy).
+// Demo-only value: never use for production or real accounts.
+const DEMO_PASSWORD = "Bechedaw123";
 
 const DEMO_ACCOUNTS: Array<{ email: string; name: string; role: UserRole }> = [
   { email: "buyer@bechedaw.com", name: "Tasnim Rahman", role: "user" },

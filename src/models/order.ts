@@ -2,13 +2,36 @@ import mongoose, { Schema, model, models, type Model } from "mongoose";
 
 export const ORDER_STATUSES = [
   "pending",
-  "paid",
+  "confirmed",
+  "shipped",
   "delivered",
-  "failed",
   "cancelled",
+  "refunded",
 ] as const;
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+/**
+ * Immutable shipping-address snapshot captured on the order at creation
+ * time. Never read dynamically from the buyer's profile. Exposed only to
+ * the owning buyer, the fulfilling seller, and admins (see order DTOs).
+ */
+export interface ShippingAddress {
+  /** Recipient full name. */
+  recipientName: string;
+  /** Recipient phone number. */
+  phone: string;
+  /** Street address details. */
+  streetAddress: string;
+  /** City. */
+  city: string;
+  /** District. */
+  district: string;
+  /** Postal code (optional). */
+  postalCode: string | null;
+  /** Additional delivery instructions (optional). */
+  deliveryInstructions: string | null;
+}
 
 export interface OrderDocument {
   _id: mongoose.Types.ObjectId;
@@ -22,10 +45,16 @@ export interface OrderDocument {
   amount: number;
   currency: string;
   status: OrderStatus;
+  /** Snapshot captured at order creation (absent on legacy pre-address orders). */
+  shippingAddress?: ShippingAddress | null;
   paymentId: mongoose.Types.ObjectId | null;
   paidAt: Date | null;
+  confirmedAt: Date | null;
+  shippedAt: Date | null;
   deliveredAt: Date | null;
   cancelledAt: Date | null;
+  /** Set when a confirmed full refund transitions the order to `refunded`. */
+  refundedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,6 +62,19 @@ export interface OrderDocument {
 export type OrderModel = Model<OrderDocument>;
 
 /** Mongoose schema for the `orders` collection (doc 03 §3.4). */
+const shippingAddressSchema = new Schema<ShippingAddress>(
+  {
+    recipientName: { type: String, required: true, trim: true, minlength: 2, maxlength: 80 },
+    phone: { type: String, required: true, trim: true, maxlength: 24 },
+    streetAddress: { type: String, required: true, trim: true, minlength: 3, maxlength: 300 },
+    city: { type: String, required: true, trim: true, minlength: 2, maxlength: 60 },
+    district: { type: String, required: true, trim: true, minlength: 2, maxlength: 60 },
+    postalCode: { type: String, default: null, trim: true, maxlength: 20 },
+    deliveryInstructions: { type: String, default: null, trim: true, maxlength: 500 },
+  },
+  { _id: false },
+);
+
 const orderSchema = new Schema<OrderDocument, OrderModel>(
   {
     orderNumber: {
@@ -71,6 +113,10 @@ const orderSchema = new Schema<OrderDocument, OrderModel>(
       required: true,
       default: "pending",
     },
+    shippingAddress: {
+      type: shippingAddressSchema,
+      default: undefined,
+    },
     paymentId: {
       type: Schema.Types.ObjectId,
       ref: "Payment",
@@ -80,11 +126,23 @@ const orderSchema = new Schema<OrderDocument, OrderModel>(
       type: Date,
       default: null,
     },
+    confirmedAt: {
+      type: Date,
+      default: null,
+    },
+    shippedAt: {
+      type: Date,
+      default: null,
+    },
     deliveredAt: {
       type: Date,
       default: null,
     },
     cancelledAt: {
+      type: Date,
+      default: null,
+    },
+    refundedAt: {
       type: Date,
       default: null,
     },
