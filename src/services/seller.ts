@@ -1,16 +1,16 @@
 import { Types } from "mongoose";
-import { Category } from "../models/category";
-import { Listing, type ListingDocument } from "../models/listing";
-import { Order, type OrderDocument, type OrderStatus } from "../models/order";
-import { Payment, type PaymentStatus } from "../models/payment";
-import { UserProfile, type SellerStatus } from "../models/user";
-import { NotFoundError } from "../shared/http/errors";
-import { type AuthUser } from "../shared/middleware/auth";
+import { Category } from "../models/category.ts";
+import { Listing, type ListingDocument } from "../models/listing.ts";
+import { Order, type OrderDocument, type OrderStatus } from "../models/order.ts";
+import { Payment, type PaymentStatus } from "../models/payment.ts";
+import { UserProfile, type SellerStatus } from "../models/user.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
+import { type AuthUser } from "../shared/middleware/auth.ts";
 import {
   expireStalePendingOrders,
   toShippingAddressDto,
   type ShippingAddressDto,
-} from "./order";
+} from "./order.ts";
 
 const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
 const AVATAR_PLACEHOLDER = "/avatar-demo.svg";

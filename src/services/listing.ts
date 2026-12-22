@@ -1,5 +1,5 @@
 import type { HydratedDocument, SortOrder } from "mongoose";
-import { Listing, type ListingDocument } from "../models/listing";
+import { Listing, type ListingDocument } from "../models/listing.ts";
 
 export type ListingDoc = HydratedDocument<ListingDocument>;
 

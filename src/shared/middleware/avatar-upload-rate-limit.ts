@@ -1,6 +1,6 @@
 import type { Response, NextFunction } from "express";
-import type { AuthenticatedRequest } from "./auth";
-import { failure } from "../http/envelope";
+import type { AuthenticatedRequest } from "./auth.ts";
+import { failure } from "../http/envelope.ts";
 
 /**
  * Lightweight in-memory, per-user rate limit for avatar uploads.

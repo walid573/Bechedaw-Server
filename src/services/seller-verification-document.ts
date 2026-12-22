@@ -3,20 +3,20 @@ import {
   SellerApplication,
   type SellerApplicationDocument,
   type SellerVerificationDocumentRef,
-} from "../models/seller-application";
+} from "../models/seller-application.ts";
 import {
   ConflictError,
   ForbiddenError,
   InternalError,
   NotFoundError,
-} from "../shared/http/errors";
-import type { AuthUser } from "../shared/middleware/auth";
+} from "../shared/http/errors.ts";
+import type { AuthUser } from "../shared/middleware/auth.ts";
 import {
   parseVerificationDocument,
   VERIFICATION_DOCUMENT_TYPES,
   type VerificationDocumentContentType,
   type VerificationDocumentExtension,
-} from "../shared/validation/verification-document";
+} from "../shared/validation/verification-document.ts";
 
 /**
  * Private GridFS bucket used exclusively for seller verification documents

@@ -1,7 +1,7 @@
 import { Types, type SortOrder } from "mongoose";
-import { Listing } from "../models/listing";
-import { UserProfile } from "../models/user";
-import { NotFoundError } from "../shared/http/errors";
+import { Listing } from "../models/listing.ts";
+import { UserProfile } from "../models/user.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
 
 const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
 

@@ -10,9 +10,9 @@
  */
 
 import { Types } from "mongoose";
-import { Category, type CategoryDocument } from "../models/category";
-import { Listing } from "../models/listing";
-import { ConflictError, NotFoundError, ValidationError } from "../shared/http/errors";
+import { Category, type CategoryDocument } from "../models/category.ts";
+import { Listing } from "../models/listing.ts";
+import { ConflictError, NotFoundError, ValidationError } from "../shared/http/errors.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */

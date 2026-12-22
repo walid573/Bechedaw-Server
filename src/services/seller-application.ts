@@ -2,20 +2,20 @@ import { Types, type ClientSession } from "mongoose";
 import {
   SellerApplication,
   type SellerApplicationDocument,
-} from "../models/seller-application";
-import { UserProfile } from "../models/user";
-import { createNotification, NotificationType } from "./notifications";
+} from "../models/seller-application.ts";
+import { UserProfile } from "../models/user.ts";
+import { createNotification, NotificationType } from "./notifications.ts";
 import {
   toVerificationDocumentMetadataDto,
   type SellerVerificationDocumentMetadata,
-} from "./seller-verification-document";
+} from "./seller-verification-document.ts";
 import {
   AlreadyDecidedError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
-} from "../shared/http/errors";
-import type { AuthUser } from "../shared/middleware/auth";
+} from "../shared/http/errors.ts";
+import type { AuthUser } from "../shared/middleware/auth.ts";
 
 export const SELLER_APPLICATION_STATUSES = ["pending", "approved", "rejected"] as const;
 export type SellerApplicationStatus = (typeof SELLER_APPLICATION_STATUSES)[number];

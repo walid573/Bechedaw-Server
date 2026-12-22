@@ -1,4 +1,4 @@
-import { ValidationError } from "../http/errors";
+import { ValidationError } from "../http/errors.ts";
 
 /** Seller verification documents are private and capped at 4 MB. */
 export const MAX_VERIFICATION_DOCUMENT_BYTES = 4 * 1024 * 1024;

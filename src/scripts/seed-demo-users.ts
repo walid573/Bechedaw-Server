@@ -1,12 +1,12 @@
 import { MongoClient } from "mongodb";
-import { auth } from "../config/auth";
+import { auth } from "../config/auth.ts";
 import {
   buildConnectionUri,
   connectToDatabase,
   disconnectFromDatabase,
   getDatabaseName,
-} from "../config/mongoose";
-import { UserProfile, type SellerStatus, type UserRole } from "../models/user";
+} from "../config/mongoose.ts";
+import { UserProfile, type SellerStatus, type UserRole } from "../models/user.ts";
 
 // Must match the demo credentials shown on the client /signin page.
 // Complies with the server-enforced password policy (8–128 chars, at least

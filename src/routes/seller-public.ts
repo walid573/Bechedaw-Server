@@ -1,10 +1,10 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { Types } from "mongoose";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { validate } from "../shared/middleware/validate";
-import { success } from "../shared/http/envelope";
-import { getPublicSellerProfile, PUBLIC_SELLER_SORTS } from "../services/public-seller";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { success } from "../shared/http/envelope.ts";
+import { getPublicSellerProfile, PUBLIC_SELLER_SORTS } from "../services/public-seller.ts";
 
 const router = Router();
 

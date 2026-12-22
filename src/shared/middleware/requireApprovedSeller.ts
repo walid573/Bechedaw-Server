@@ -9,8 +9,8 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
-import { type AuthUser, type AuthenticatedRequest, isApprovedSeller } from "./auth";
-import { failure } from "../http/envelope";
+import { type AuthUser, type AuthenticatedRequest, isApprovedSeller } from "./auth.ts";
+import { failure } from "../http/envelope.ts";
 
 /**
  * Middleware that allows only approved sellers.

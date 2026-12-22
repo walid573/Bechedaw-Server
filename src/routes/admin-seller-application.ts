@@ -2,19 +2,19 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod";
 import { Types } from "mongoose";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { authorize } from "../shared/middleware/authorize";
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   approveSellerApplication,
   listSellerApplications,
   rejectSellerApplication,
   SELLER_APPLICATION_STATUSES,
-} from "../services/seller-application";
-import { getSellerVerificationDocumentForAdmin } from "../services/seller-verification-document";
+} from "../services/seller-application.ts";
+import { getSellerVerificationDocumentForAdmin } from "../services/seller-verification-document.ts";
 
 const router = Router();
 

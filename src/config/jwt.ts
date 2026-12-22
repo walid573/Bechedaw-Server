@@ -10,7 +10,7 @@
 
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { JWTPayload } from "jose";
-import { env } from "./env";
+import { env } from "./env.ts";
 
 /**
  * Cached remote JWKS. `createRemoteJWKSet` from jose caches the key set

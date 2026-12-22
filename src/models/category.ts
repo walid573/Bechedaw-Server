@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models, type Model } from "mongoose";
+import mongoose, { Schema, model, type Model } from "mongoose";
 
 export interface CategoryDocument {
   _id: mongoose.Types.ObjectId;

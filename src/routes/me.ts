@@ -1,14 +1,14 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
-import { success } from "../shared/http/envelope";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { authenticate } from "../shared/middleware/authenticate";
-import { validate } from "../shared/middleware/validate";
-import { NotFoundError } from "../shared/http/errors";
-import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth";
-import { UserProfile } from "../models/user";
-import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar";
-import { syncAuthUserProfile } from "../services/auth-user-sync";
+import { success } from "../shared/http/envelope.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
+import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth.ts";
+import { UserProfile } from "../models/user.ts";
+import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar.ts";
+import { syncAuthUserProfile } from "../services/auth-user-sync.ts";
 
 const router = Router();
 router.use(authenticate);

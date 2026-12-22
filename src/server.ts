@@ -5,9 +5,9 @@
  */
 
 import type { Server } from "node:http";
-import { createApp } from "./app";
-import { env } from "./config/env";
-import { connectToDatabase, disconnectFromDatabase } from "./config/mongoose";
+import { createApp } from "./app.ts";
+import { env } from "./config/env.ts";
+import { connectToDatabase, disconnectFromDatabase } from "./config/mongoose.ts";
 
 /**
  * Starts the HTTP server using Express's built-in listen method.

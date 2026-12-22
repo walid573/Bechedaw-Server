@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import { UserProfile } from "../models/user";
+import { UserProfile } from "../models/user.ts";
 
 /** Stable set of notification types used across the marketplace. */
 export const NOTIFICATION_TYPES = [

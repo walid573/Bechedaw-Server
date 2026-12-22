@@ -13,9 +13,9 @@
  */
 
 import { Types } from "mongoose";
-import { Review } from "../models/review";
-import { NotFoundError, ValidationError } from "../shared/http/errors";
-import { createNotification } from "./notifications";
+import { Review } from "../models/review.ts";
+import { NotFoundError, ValidationError } from "../shared/http/errors.ts";
+import { createNotification } from "./notifications.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -257,7 +257,7 @@ async function appendModerationNotification(options: {
   if (!options.userId) return false;
   const result = await createNotification({
     userId: options.userId,
-    type: options.type as import("./notifications").NotificationType,
+    type: options.type as import("./notifications.ts").NotificationType,
     title: options.title,
     body: options.body,
     relatedId: options.relatedId,

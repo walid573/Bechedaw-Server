@@ -1,4 +1,4 @@
-import { UserProfile, type SellerStatus, type UserRole } from "../models/user";
+import { UserProfile, type SellerStatus, type UserRole } from "../models/user.ts";
 
 interface AuthUserProfile {
   id: string;

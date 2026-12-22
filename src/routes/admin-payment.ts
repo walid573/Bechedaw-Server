@@ -2,20 +2,20 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { Types } from "mongoose";
 import { z } from "zod";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { authorize } from "../shared/middleware/authorize";
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
-import { NotFoundError } from "../shared/http/errors";
-import { type AuthenticatedRequest, type AuthUser } from "../shared/middleware/auth";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
+import { type AuthenticatedRequest, type AuthUser } from "../shared/middleware/auth.ts";
 import {
   getAdminPaymentDetail,
   listAdminPayments,
   PAYMENT_STATUSES,
   REFUND_STATUSES,
-} from "../services/admin-payment";
-import { initiateAdminRefund } from "../services/refund";
+} from "../services/admin-payment.ts";
+import { initiateAdminRefund } from "../services/refund.ts";
 
 const router = Router();
 

@@ -1,22 +1,22 @@
 import { Types } from "mongoose";
-import { Listing } from "../models/listing";
-import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus } from "../models/order";
+import { Listing } from "../models/listing.ts";
+import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus } from "../models/order.ts";
 import {
   Payment,
   type PaymentDocument,
   type PaymentStatus,
   type RefundStatus,
-} from "../models/payment";
-import { UserProfile } from "../models/user";
+} from "../models/payment.ts";
+import { UserProfile } from "../models/user.ts";
 import {
   createPaginationMeta,
   type PaginationMeta,
-} from "../shared/http/envelope";
+} from "../shared/http/envelope.ts";
 import {
   expireStalePendingOrders,
   toShippingAddressDto,
   type ShippingAddressDto,
-} from "./order";
+} from "./order.ts";
 
 export { ORDER_STATUSES, type OrderStatus };
 

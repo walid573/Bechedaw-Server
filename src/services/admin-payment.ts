@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
-import { Listing } from "../models/listing";
-import { Order, type OrderDocument, type OrderStatus } from "../models/order";
+import { Listing } from "../models/listing.ts";
+import { Order, type OrderDocument, type OrderStatus } from "../models/order.ts";
 import {
   Payment,
   PAYMENT_STATUSES,
@@ -8,14 +8,14 @@ import {
   type PaymentDocument,
   type PaymentStatus,
   type RefundStatus,
-} from "../models/payment";
-import { UserProfile } from "../models/user";
+} from "../models/payment.ts";
+import { UserProfile } from "../models/user.ts";
 import {
   createPaginationMeta,
   type PaginationMeta,
-} from "../shared/http/envelope";
-import { effectiveRefundStatus, evaluateRefundEligibility } from "./refund-policy";
-import { expireStalePendingOrders } from "./order";
+} from "../shared/http/envelope.ts";
+import { effectiveRefundStatus, evaluateRefundEligibility } from "./refund-policy.ts";
+import { expireStalePendingOrders } from "./order.ts";
 
 export { PAYMENT_STATUSES, REFUND_STATUSES, type PaymentStatus, type RefundStatus };
 

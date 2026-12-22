@@ -1,11 +1,11 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { authenticate } from "../shared/middleware/authenticate";
-import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller";
-import { validate } from "../shared/middleware/validate";
-import { success } from "../shared/http/envelope";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { success } from "../shared/http/envelope.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   buildSellerProfile,
   getSellerDashboard,
@@ -13,10 +13,10 @@ import {
   getSellerOrders,
   updateSellerProfile,
   type ListingStatus,
-} from "../services/seller";
-import { ORDER_STATUSES, type OrderStatus } from "../models/order";
-import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar";
-import { syncAuthUserProfile } from "../services/auth-user-sync";
+} from "../services/seller.ts";
+import { ORDER_STATUSES, type OrderStatus } from "../models/order.ts";
+import { isAllowedAvatarUrl, normalizeAvatarUpdate } from "../shared/validation/avatar.ts";
+import { syncAuthUserProfile } from "../services/auth-user-sync.ts";
 
 const router = Router();
 

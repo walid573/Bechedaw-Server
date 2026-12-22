@@ -1,20 +1,20 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
-import { success } from "../shared/http/envelope";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { authenticate } from "../shared/middleware/authenticate";
-import { validate } from "../shared/middleware/validate";
-import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth";
+import { success } from "../shared/http/envelope.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import type { AuthUser, AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   getMySellerApplication,
   submitSellerApplication,
   type SellerApplicationDataDto,
-} from "../services/seller-application";
+} from "../services/seller-application.ts";
 import {
   deleteSellerVerificationDocument,
   getMyVerificationDocument,
   uploadSellerVerificationDocument,
-} from "../services/seller-verification-document";
+} from "../services/seller-verification-document.ts";
 
 const router = Router();
 

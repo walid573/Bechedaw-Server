@@ -1,4 +1,4 @@
-import { ValidationError } from "../http/errors";
+import { ValidationError } from "../http/errors.ts";
 
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 

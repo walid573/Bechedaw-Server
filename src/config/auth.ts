@@ -3,14 +3,14 @@ import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { MongoClient } from "mongodb";
 import { jwt } from "better-auth/plugins/jwt";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { env } from "./env";
-import { buildConnectionUri, getDatabaseName } from "./mongoose";
-import { ensureMarketplaceProfile } from "../services/user-profile";
+import { env } from "./env.ts";
+import { buildConnectionUri, getDatabaseName } from "./mongoose.ts";
+import { ensureMarketplaceProfile } from "../services/user-profile.ts";
 import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   passwordPolicyError,
-} from "../shared/validation/password";
+} from "../shared/validation/password.ts";
 
 // Better Auth uses its own native MongoClient (separate from Mongoose), but
 // reuses the same placeholder-resolved URI and database name.
@@ -30,6 +30,19 @@ export const auth = betterAuth({
     minPasswordLength: PASSWORD_MIN_LENGTH,
     maxPasswordLength: PASSWORD_MAX_LENGTH,
   },
+
+  // Google OAuth (optional). Enabled only when both credentials are present
+  // so local email/password auth continues to work without Google setup.
+  ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+    ? {
+        socialProviders: {
+          google: {
+            clientId: env.GOOGLE_CLIENT_ID,
+            clientSecret: env.GOOGLE_CLIENT_SECRET,
+          },
+        },
+      }
+    : {}),
 
   // Authoritative server-side password policy. Runs before BetterAuth handles
   // signup or any credential-setting route so direct API calls cannot bypass

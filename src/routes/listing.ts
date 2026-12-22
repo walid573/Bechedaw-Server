@@ -2,11 +2,11 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { Types, default as mongoose, type SortOrder } from "mongoose";
 
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { authenticate } from "../shared/middleware/authenticate";
-import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller";
-import { verifyBetterAuthJwt } from "../config/jwt";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller.ts";
+import { verifyBetterAuthJwt } from "../config/jwt.ts";
 import {
   createListing,
   listActiveListings,
@@ -17,12 +17,12 @@ import {
   updateListing,
   deleteListing,
   type UpdateListingInput,
-} from "../services/listing";
-import { Category } from "../models/category";
-import { Listing } from "../models/listing";
-import { UserProfile } from "../models/user";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
-import { NotFoundError, ForbiddenError, ConflictError, ValidationError } from "../shared/http/errors";
+} from "../services/listing.ts";
+import { Category } from "../models/category.ts";
+import { Listing } from "../models/listing.ts";
+import { UserProfile } from "../models/user.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
+import { NotFoundError, ForbiddenError, ConflictError, ValidationError } from "../shared/http/errors.ts";
 
 const router = Router();
 

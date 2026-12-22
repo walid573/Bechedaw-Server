@@ -1,6 +1,6 @@
 import { Router } from "express";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { Category } from "../models/category";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { Category } from "../models/category.ts";
 
 const router = Router();
 

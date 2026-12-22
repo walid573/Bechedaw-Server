@@ -4,7 +4,7 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
-import { failure, type ApiError } from "../http/envelope";
+import { failure, type ApiError } from "../http/envelope.ts";
 import {
   AppError,
   isAppError,
@@ -21,8 +21,8 @@ import {
   AlreadyDecidedError,
   AlreadyVerifiedError,
   NotDeliveredError,
-} from "../http/errors";
-import { env } from "../../config/env";
+} from "../http/errors.ts";
+import { env } from "../../config/env.ts";
 
 /**
  * Handles all errors thrown in the application.

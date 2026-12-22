@@ -9,11 +9,11 @@
  *   bun run seed:marketplace
  */
 import { Types } from "mongoose";
-import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose";
-import { Category } from "../models/category";
-import { Listing } from "../models/listing";
-import { Order, type OrderStatus } from "../models/order";
-import { UserProfile } from "../models/user";
+import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose.ts";
+import { Category } from "../models/category.ts";
+import { Listing } from "../models/listing.ts";
+import { Order, type OrderStatus } from "../models/order.ts";
+import { UserProfile } from "../models/user.ts";
 
 const CATEGORIES = [
   {

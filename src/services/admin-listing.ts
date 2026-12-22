@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
-import { Listing, type ListingDocument } from "../models/listing";
-import { AlreadyDecidedError, NotFoundError } from "../shared/http/errors";
-import { createNotification, NotificationType } from "./notifications";
+import { Listing, type ListingDocument } from "../models/listing.ts";
+import { AlreadyDecidedError, NotFoundError } from "../shared/http/errors.ts";
+import { createNotification, NotificationType } from "./notifications.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */

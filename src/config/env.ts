@@ -60,6 +60,7 @@ const OriginList = z
  * - BETTER_AUTH_SECRET: Better Auth signing/encryption secret (min 32 chars)
  * - BETTER_AUTH_URL: Public base URL of the Better Auth server
  * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
+ * - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET: Optional Google OAuth credentials
  * - STRIPE_SECRET_KEY: Stripe test-mode secret key (sk_test_...; live keys rejected)
  * - STRIPE_WEBHOOK_SECRET: Stripe webhook signing secret (whsec_...)
  * - STRIPE_SUCCESS_URL: Frontend return URL after Checkout completion
@@ -80,6 +81,11 @@ const EnvSchema = z.object({
     .min(32, "BETTER_AUTH_SECRET must be at least 32 characters"),
   BETTER_AUTH_URL: HttpUrl,
   CLIENT_ORIGINS: OriginList,
+
+  // Google OAuth (optional; enables "Continue with Google" when both are set)
+  GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+
   STRIPE_SECRET_KEY: z
     .string()
     .min(1)

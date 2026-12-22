@@ -1,6 +1,6 @@
 import type { Types } from "mongoose";
-import type { OrderStatus } from "../models/order";
-import type { PaymentDocument, RefundStatus } from "../models/payment";
+import type { OrderStatus } from "../models/order.ts";
+import type { PaymentDocument, RefundStatus } from "../models/payment.ts";
 
 /** Stable idempotency key prefix for a payment's full refund. */
 export const REFUND_IDEMPOTENCY_PREFIX = "refund_";

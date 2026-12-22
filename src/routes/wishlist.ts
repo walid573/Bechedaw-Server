@@ -1,19 +1,19 @@
 import { Router, type Response } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { Category } from "../models/category";
-import { Listing } from "../models/listing";
-import { UserProfile } from "../models/user";
-import { success } from "../shared/http/envelope";
+import { Category } from "../models/category.ts";
+import { Listing } from "../models/listing.ts";
+import { UserProfile } from "../models/user.ts";
+import { success } from "../shared/http/envelope.ts";
 import {
   ConflictError,
   NotApprovedError,
   NotFoundError,
-} from "../shared/http/errors";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
-import { authenticate } from "../shared/middleware/authenticate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { validate } from "../shared/middleware/validate";
+} from "../shared/http/errors.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { validate } from "../shared/middleware/validate.ts";
 
 const router = Router();
 router.use(authenticate);

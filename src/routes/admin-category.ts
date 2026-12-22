@@ -2,17 +2,17 @@ import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { Types } from "mongoose";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { authorize } from "../shared/middleware/authorize";
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
 import {
   createAdminCategory,
   deleteAdminCategory,
   listAdminCategories,
   updateAdminCategory,
-} from "../services/admin-category";
+} from "../services/admin-category.ts";
 
 const router = Router();
 

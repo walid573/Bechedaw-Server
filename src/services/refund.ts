@@ -1,17 +1,17 @@
 import { Types, type ClientSession } from "mongoose";
-import { getStripeGateway, type StripeRefundResult } from "../config/stripe";
-import { Order } from "../models/order";
-import { Payment, type PaymentDocument, type RefundStatus } from "../models/payment";
-import { ConflictError, NotFoundError } from "../shared/http/errors";
-import { type AuthUser } from "../shared/middleware/auth";
-import { createNotification, NotificationType } from "./notifications";
+import { getStripeGateway, type StripeRefundResult } from "../config/stripe.ts";
+import { Order } from "../models/order.ts";
+import { Payment, type PaymentDocument, type RefundStatus } from "../models/payment.ts";
+import { ConflictError, NotFoundError } from "../shared/http/errors.ts";
+import { type AuthUser } from "../shared/middleware/auth.ts";
+import { createNotification, NotificationType } from "./notifications.ts";
 import {
   effectiveRefundStatus,
   evaluateRefundEligibility,
   REFUND_IDEMPOTENCY_PREFIX,
   REFUND_RECONCILE_AFTER_MS,
   type RefundPolicyOrder,
-} from "./refund-policy";
+} from "./refund-policy.ts";
 
 export type AdminRefundOutcome = "succeeded" | "processing" | "failed";
 

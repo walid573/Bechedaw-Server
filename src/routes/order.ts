@@ -1,11 +1,11 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { authenticate } from "../shared/middleware/authenticate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { validate } from "../shared/middleware/validate";
-import { success } from "../shared/http/envelope";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { success } from "../shared/http/envelope.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   cancelOrder,
   confirmDelivery,
@@ -17,8 +17,8 @@ import {
   shipOrder,
   ORDER_STATUSES,
   type OrderStatus,
-} from "../services/order";
-import { createCheckoutSessionForOrder } from "../services/payment";
+} from "../services/order.ts";
+import { createCheckoutSessionForOrder } from "../services/payment.ts";
 
 const router = Router();
 

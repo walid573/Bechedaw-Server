@@ -10,8 +10,8 @@
  */
 
 import type { Request, Response, NextFunction } from "express";
-import { type AuthUser, type AuthenticatedRequest, type UserRole, hasRole } from "./auth";
-import { failure } from "../http/envelope";
+import { type AuthUser, type AuthenticatedRequest, type UserRole, hasRole } from "./auth.ts";
+import { failure } from "../http/envelope.ts";
 
 /**
  * Creates middleware that allows only users with specific roles.

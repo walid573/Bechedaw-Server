@@ -1,8 +1,8 @@
 import express, { type Request, type Response } from "express";
-import { constructStripeWebhookEvent } from "../config/stripe";
-import { handleStripeWebhookEvent } from "../services/stripe-webhook";
-import { failure, success } from "../shared/http/envelope";
-import { ProviderError } from "../shared/http/errors";
+import { constructStripeWebhookEvent } from "../config/stripe.ts";
+import { handleStripeWebhookEvent } from "../services/stripe-webhook.ts";
+import { failure, success } from "../shared/http/envelope.ts";
+import { ProviderError } from "../shared/http/errors.ts";
 
 const router = express.Router();
 

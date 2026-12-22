@@ -1,8 +1,8 @@
 import { Types } from "mongoose";
-import { getStripeCheckoutUrls, getStripeGateway } from "../config/stripe";
-import { Listing } from "../models/listing";
-import { Order } from "../models/order";
-import { Payment } from "../models/payment";
+import { getStripeCheckoutUrls, getStripeGateway } from "../config/stripe.ts";
+import { Listing } from "../models/listing.ts";
+import { Order } from "../models/order.ts";
+import { Payment } from "../models/payment.ts";
 import {
   ConflictError,
   InvalidOrderError,
@@ -12,9 +12,9 @@ import {
   ProviderError,
   ValidationError,
   formatProviderErrorForLog,
-} from "../shared/http/errors";
-import { type AuthUser } from "../shared/middleware/auth";
-import { expireOrderIfStale } from "./order";
+} from "../shared/http/errors.ts";
+import { type AuthUser } from "../shared/middleware/auth.ts";
+import { expireOrderIfStale } from "./order.ts";
 
 export interface CheckoutSessionDto {
   paymentId: string;

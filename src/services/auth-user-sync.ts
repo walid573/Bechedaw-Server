@@ -1,4 +1,4 @@
-import { isDatabaseReady } from "../config/mongoose";
+import { isDatabaseReady } from "../config/mongoose.ts";
 
 export interface AuthUserSyncUpdate {
   name?: string;
@@ -36,7 +36,7 @@ export async function syncAuthUserProfile(
   if (!isDatabaseReady()) return;
 
   try {
-    const { auth } = await import("../config/auth");
+    const { auth } = await import("../config/auth.ts");
     const context = await auth.$context;
     const data: Record<string, unknown> = {};
     if (hasName) data.name = update.name;

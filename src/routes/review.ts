@@ -1,20 +1,20 @@
 import { Router, type Request, type Response } from "express";
 import { Types } from "mongoose";
 import { z } from "zod";
-import { Listing } from "../models/listing";
-import { Order } from "../models/order";
-import { Review } from "../models/review";
-import { UserProfile } from "../models/user";
-import { createPaginationMeta, success } from "../shared/http/envelope";
+import { Listing } from "../models/listing.ts";
+import { Order } from "../models/order.ts";
+import { Review } from "../models/review.ts";
+import { UserProfile } from "../models/user.ts";
+import { createPaginationMeta, success } from "../shared/http/envelope.ts";
 import {
   ConflictError,
   NotDeliveredError,
   NotFoundError,
-} from "../shared/http/errors";
-import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth";
-import { authenticate } from "../shared/middleware/authenticate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { validate } from "../shared/middleware/validate";
+} from "../shared/http/errors.ts";
+import { type AuthUser, type AuthenticatedRequest } from "../shared/middleware/auth.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { validate } from "../shared/middleware/validate.ts";
 
 const router = Router();
 

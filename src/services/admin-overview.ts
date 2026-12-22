@@ -18,21 +18,21 @@
  * collections; it is read-only and never invents events.
  */
 
-import { Listing } from "../models/listing";
-import { Order, ORDER_STATUSES, type OrderStatus } from "../models/order";
-import { Payment, PAYMENT_STATUSES, type PaymentStatus } from "../models/payment";
-import { Review } from "../models/review";
+import { Listing } from "../models/listing.ts";
+import { Order, ORDER_STATUSES, type OrderStatus } from "../models/order.ts";
+import { Payment, PAYMENT_STATUSES, type PaymentStatus } from "../models/payment.ts";
+import { Review } from "../models/review.ts";
 import {
   SellerApplication,
   type SellerApplicationDocument,
-} from "../models/seller-application";
+} from "../models/seller-application.ts";
 import {
   UserProfile,
   USER_ROLES,
   type MarketplaceUser,
   type UserRole,
-} from "../models/user";
-import { expireStalePendingOrders } from "./order";
+} from "../models/user.ts";
+import { expireStalePendingOrders } from "./order.ts";
 
 /* ------------------------------------------------------------------ */
 /* Public payload                                                      */

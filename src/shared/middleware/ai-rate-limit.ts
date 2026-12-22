@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { failure } from "../http/envelope";
+import { failure } from "../http/envelope.ts";
 
 /**
  * Lightweight in-memory, per-client-IP rate limit for the AI assistant endpoint.

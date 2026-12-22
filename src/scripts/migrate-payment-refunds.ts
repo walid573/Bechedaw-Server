@@ -13,9 +13,9 @@
  * that already carry `refundStatus` / `refundedAt` are skipped). Also ensures
  * the Phase 2 indexes are present.
  */
-import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose";
-import { Order } from "../models/order";
-import { Payment } from "../models/payment";
+import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose.ts";
+import { Order } from "../models/order.ts";
+import { Payment } from "../models/payment.ts";
 
 async function migratePaymentRefunds(): Promise<void> {
   await connectToDatabase();

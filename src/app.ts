@@ -3,34 +3,38 @@ import cors from "cors";
 import path from "node:path";
 import { mkdirSync } from "node:fs";
 import { toNodeHandler } from "better-auth/node";
-import { auth } from "./config/auth";
-import { env } from "./config/env";
-import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler";
-import { parseTrustProxySetting } from "./config/trust-proxy";
-import { success, failure } from "./shared/http/envelope";
-import { getConnectionState, isDatabaseReady } from "./config/mongoose";
-import categoryRouter from "./routes/category";
-import listingRouter from "./routes/listing";
-import sellerRouter from "./routes/seller";
-import orderRouter from "./routes/order";
-import uploadRouter from "./routes/upload";
-import adminListingRouter from "./routes/admin-listing";
-import adminOrderRouter from "./routes/admin-order";
-import adminPaymentRouter from "./routes/admin-payment";
-import adminUserRouter from "./routes/admin-user";
-import sellerApplicationRouter from "./routes/seller-application";
-import sellerPublicRouter from "./routes/seller-public";
-import adminSellerApplicationRouter from "./routes/admin-seller-application";
-import notificationRouter from "./routes/notification";
-import adminOverviewRouter from "./routes/admin-overview";
-import adminCategoryRouter from "./routes/admin-category";
-import adminReviewRouter from "./routes/admin-review";
-import adminSellerRouter from "./routes/admin-seller";
-import meRouter from "./routes/me";
-import reviewRouter from "./routes/review";
-import webhookRouter from "./routes/webhook";
-import aiRouter from "./routes/ai";
-import wishlistRouter from "./routes/wishlist";
+import { auth } from "./config/auth.ts";
+import { env } from "./config/env.ts";
+import { errorHandler, notFoundHandler } from "./shared/middleware/error-handler.ts";
+import { parseTrustProxySetting } from "./config/trust-proxy.ts";
+import { success, failure } from "./shared/http/envelope.ts";
+import {
+  connectToDatabase,
+  getConnectionState,
+  isDatabaseReady,
+} from "./config/mongoose.ts";
+import categoryRouter from "./routes/category.ts";
+import listingRouter from "./routes/listing.ts";
+import sellerRouter from "./routes/seller.ts";
+import orderRouter from "./routes/order.ts";
+import uploadRouter from "./routes/upload.ts";
+import adminListingRouter from "./routes/admin-listing.ts";
+import adminOrderRouter from "./routes/admin-order.ts";
+import adminPaymentRouter from "./routes/admin-payment.ts";
+import adminUserRouter from "./routes/admin-user.ts";
+import sellerApplicationRouter from "./routes/seller-application.ts";
+import sellerPublicRouter from "./routes/seller-public.ts";
+import adminSellerApplicationRouter from "./routes/admin-seller-application.ts";
+import notificationRouter from "./routes/notification.ts";
+import adminOverviewRouter from "./routes/admin-overview.ts";
+import adminCategoryRouter from "./routes/admin-category.ts";
+import adminReviewRouter from "./routes/admin-review.ts";
+import adminSellerRouter from "./routes/admin-seller.ts";
+import meRouter from "./routes/me.ts";
+import reviewRouter from "./routes/review.ts";
+import webhookRouter from "./routes/webhook.ts";
+import aiRouter from "./routes/ai.ts";
+import wishlistRouter from "./routes/wishlist.ts";
 
 export function createApp(): express.Application {
   const app = express();
@@ -174,3 +178,27 @@ export function createApp(): express.Application {
 
   return app;
 }
+
+// Vercel's Express preset executes this module and requires the Express
+// application instance as the DEFAULT export ("a function or server").
+// The named createApp factory remains the entry for the Bun runtime
+// (server.ts).
+//
+// Serverless cold start: server.ts's startServer() never runs on Vercel, so
+// without initializing here the lambda would serve requests with no database
+// connection attempt at all (readiness stuck on {connected:false,
+// connecting:false, error:null}). connectToDatabase() is idempotent (its
+// isConnected/isConnecting guards prevent duplicate connections) and records
+// failures in its connection state — surfaced by /api/health/ready — instead
+// of crashing the cold start.
+try {
+  await connectToDatabase();
+} catch (error) {
+  console.error(
+    "❌ MongoDB initialization failed:",
+    error instanceof Error ? error.message : error,
+  );
+}
+
+export default createApp();
+

@@ -15,8 +15,8 @@
  *
  * Payment records are not modified.
  */
-import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose";
-import { Order } from "../models/order";
+import { connectToDatabase, disconnectFromDatabase } from "../config/mongoose.ts";
+import { Order } from "../models/order.ts";
 
 const NEW_STATUSES = [
   "pending",

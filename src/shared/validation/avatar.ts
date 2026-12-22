@@ -1,4 +1,4 @@
-import { env } from "../../config/env";
+import { env } from "../../config/env.ts";
 
 const LEGACY_LOCAL_AVATAR_PATH = /^\/api\/uploads\/avatars\/[a-f0-9]{32}\.(jpg|png|webp)$/;
 const CLOUDINARY_AVATAR_PATH =

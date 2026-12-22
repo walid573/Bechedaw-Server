@@ -1,5 +1,5 @@
 import { Types, type ClientSession } from "mongoose";
-import { getMongooseConnection } from "../config/mongoose";
+import { getMongooseConnection } from "../config/mongoose.ts";
 import {
   UserProfile,
   USER_ROLES,
@@ -7,13 +7,13 @@ import {
   type MarketplaceUser,
   type UserRole,
   type SellerStatus,
-} from "../models/user";
+} from "../models/user.ts";
 import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
-} from "../shared/http/errors";
+} from "../shared/http/errors.ts";
 
 export interface AdminUserDto {
   id: string;

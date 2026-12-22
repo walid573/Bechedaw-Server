@@ -1,23 +1,23 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
-import { success, failure } from "../shared/http/envelope";
+import { success, failure } from "../shared/http/envelope.ts";
 import {
   PROVIDER_PUBLIC_MESSAGES,
   ProviderError,
   formatProviderErrorForLog,
-} from "../shared/http/errors";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { authenticate } from "../shared/middleware/authenticate";
-import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller";
-import { avatarUploadRateLimit } from "../shared/middleware/avatar-upload-rate-limit";
-import { validate } from "../shared/middleware/validate";
-import type { AuthenticatedRequest } from "../shared/middleware/auth";
+} from "../shared/http/errors.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller.ts";
+import { avatarUploadRateLimit } from "../shared/middleware/avatar-upload-rate-limit.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import type { AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   isCloudinaryConfigured,
   uploadAvatarImage,
   uploadListingImage,
-} from "../config/cloudinary";
-import { parseImageDataUrl } from "../shared/validation/image";
+} from "../config/cloudinary.ts";
+import { parseImageDataUrl } from "../shared/validation/image.ts";
 
 const router = Router();
 // Every upload route requires an authenticated, non-banned marketplace user.

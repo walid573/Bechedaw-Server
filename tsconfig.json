@@ -12,6 +12,12 @@
     // Bundler mode - path aliases work with "bundler" moduleResolution in newer TS
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
+    // Vercel's TypeScript 7 builder runs a temporary tsconfig from the OS
+    // temp dir that extends this one; without typeRoots, default type-root
+    // resolution starts from the temp dir and `types: ["bun"]` fails with
+    // TS2688 (vercel/vercel#17846). Pinning typeRoots here makes them inherit
+    // with project-relative paths.
+    "typeRoots": ["./node_modules/@types"],
     "verbatimModuleSyntax": true,
     "noEmit": true,
 

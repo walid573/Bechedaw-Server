@@ -18,10 +18,10 @@ import type { Request, Response, NextFunction } from "express";
 import {
   verifyBetterAuthJwt,
   type VerifiedJwtPayload,
-} from "../../config/jwt";
-import { UserProfile } from "../../models/user";
-import { failure } from "../http/envelope";
-import { type AuthUser, type AuthenticatedRequest } from "./auth";
+} from "../../config/jwt.ts";
+import { UserProfile } from "../../models/user.ts";
+import { failure } from "../http/envelope.ts";
+import { type AuthUser, type AuthenticatedRequest } from "./auth.ts";
 
 /**
  * Middleware factory: verifies JWT and loads marketplace profile.

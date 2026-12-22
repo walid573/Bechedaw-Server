@@ -1,9 +1,9 @@
 import Stripe from "stripe";
-import { env } from "./env";
+import { env } from "./env.ts";
 import {
   PROVIDER_PUBLIC_MESSAGES,
   ProviderError,
-} from "../shared/http/errors";
+} from "../shared/http/errors.ts";
 
 export interface CheckoutSessionParams {
   mode: "payment";

@@ -10,7 +10,7 @@
  */
 
 import { v2 as cloudinary, type UploadApiResponse } from "cloudinary";
-import { env } from "./env";
+import { env } from "./env.ts";
 
 /** Dedicated Cloudinary folder for listing images. */
 export const CLOUDINARY_LISTING_FOLDER = "bechedaw/listings";

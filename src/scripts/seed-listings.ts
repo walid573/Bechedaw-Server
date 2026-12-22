@@ -1,6 +1,6 @@
-import { Listing } from "../models/listing";
-import { Category } from "../models/category";
-import { UserProfile } from "../models/user";
+import { Listing } from "../models/listing.ts";
+import { Category } from "../models/category.ts";
+import { UserProfile } from "../models/user.ts";
 
 // Assume these user IDs exist from previous seeding
 const SELLER_IDS = [

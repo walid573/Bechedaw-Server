@@ -4,7 +4,7 @@
  */
 
 import type { Request } from "express";
-import { USER_ROLES, SELLER_STATUSES, type UserRole, type SellerStatus } from "../../models/user";
+import { USER_ROLES, SELLER_STATUSES, type UserRole, type SellerStatus } from "../../models/user.ts";
 
 export type { UserRole, SellerStatus };
 export { USER_ROLES, SELLER_STATUSES };

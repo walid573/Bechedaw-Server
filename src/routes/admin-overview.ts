@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from "express";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { authorize } from "../shared/middleware/authorize";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
-import { getAdminOverview } from "../services/admin-overview";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
+import { getAdminOverview } from "../services/admin-overview.ts";
 
 const router = Router();
 

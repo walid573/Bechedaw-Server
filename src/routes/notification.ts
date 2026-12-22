@@ -2,18 +2,18 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { z } from "zod";
 import { Types } from "mongoose";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
-import { NotFoundError } from "../shared/http/errors";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
 import {
   countUnreadNotifications,
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
-} from "../services/notifications";
-import { type AuthenticatedRequest } from "../shared/middleware/auth";
+} from "../services/notifications.ts";
+import { type AuthenticatedRequest } from "../shared/middleware/auth.ts";
 
 const router = Router();
 

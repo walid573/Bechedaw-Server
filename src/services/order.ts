@@ -1,23 +1,23 @@
 import { randomBytes } from "node:crypto";
 import { Types } from "mongoose";
-import { Category } from "../models/category";
-import { Listing } from "../models/listing";
-import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus, type ShippingAddress } from "../models/order";
-import { Payment, type PaymentStatus } from "../models/payment";
-import { UserProfile } from "../models/user";
+import { Category } from "../models/category.ts";
+import { Listing } from "../models/listing.ts";
+import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus, type ShippingAddress } from "../models/order.ts";
+import { Payment, type PaymentStatus } from "../models/payment.ts";
+import { UserProfile } from "../models/user.ts";
 import {
   createPaginationMeta,
   type PaginationMeta,
-} from "../shared/http/envelope";
+} from "../shared/http/envelope.ts";
 import {
   ConflictError,
   ForbiddenError,
   NotApprovedError,
   NotFoundError,
-} from "../shared/http/errors";
-import { type AuthUser } from "../shared/middleware/auth";
-import { createNotification, NotificationType } from "./notifications";
-import { getStripeGateway } from "../config/stripe";
+} from "../shared/http/errors.ts";
+import { type AuthUser } from "../shared/middleware/auth.ts";
+import { createNotification, NotificationType } from "./notifications.ts";
+import { getStripeGateway } from "../config/stripe.ts";
 
 export { ORDER_STATUSES, type OrderStatus, type ShippingAddress };
 export type { PaymentStatus };

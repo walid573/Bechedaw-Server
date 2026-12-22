@@ -1,10 +1,10 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { validate } from "../shared/middleware/validate";
-import { aiRateLimit } from "../shared/middleware/ai-rate-limit";
-import { handleAssistantRequest, type ConversationMessage } from "../services/ai";
-import { success } from "../shared/http/envelope";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { aiRateLimit } from "../shared/middleware/ai-rate-limit.ts";
+import { handleAssistantRequest, type ConversationMessage } from "../services/ai.ts";
+import { success } from "../shared/http/envelope.ts";
 
 const router = Router();
 

@@ -22,7 +22,7 @@ import {
   SELLER_STATUSES,
   type MarketplaceUser,
   type SellerStatus,
-} from "../models/user";
+} from "../models/user.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */

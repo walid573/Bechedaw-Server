@@ -12,19 +12,19 @@
  */
 
 import { GoogleGenAI, createPartFromText } from "@google/genai";
-import { env } from "../config/env";
+import { env } from "../config/env.ts";
 import {
   listActiveListings,
   type ListingDoc,
-} from "./listing";
-import { Category } from "../models/category";
+} from "./listing.ts";
+import { Category } from "../models/category.ts";
 import {
   InternalError,
   PROVIDER_PUBLIC_MESSAGES,
   ProviderError,
   UnauthenticatedError,
   redactSecretsForLog,
-} from "../shared/http/errors";
+} from "../shared/http/errors.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                              */
@@ -663,6 +663,9 @@ export function resetGeminiClientForTesting(): void {
 /** Groq API base (OpenAI-compatible chat completions). */
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1/chat/completions";
 
+/** Explicit per-provider request timeout (30 seconds). */
+const PROVIDER_TIMEOUT_MS = 30_000;
+
 /** In-memory Groq fetch seam. Defaults to real fetch; replaceable for tests. */
 let groqFetch: GroqFetchLike | null = null;
 
@@ -900,7 +903,7 @@ export class GroqProvider {
   async generateAnswer(params: GenerateAnswerParams): Promise<ProviderResult> {
     const fetchImpl = getGroqFetch();
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30_000);
+    const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
 
     try {
       const res = await fetchImpl(GROQ_BASE_URL, {
@@ -966,6 +969,38 @@ function getGroqProvider(): GroqProvider | null {
 }
 
 /**
+ * Calls Gemini with an explicit 30-second abort timeout, mirroring the Groq
+ * provider's AbortController convention. Abort/timeout errors are classified
+ * as retryable by `classifyProviderError`, so they fall back to Groq without
+ * exposing provider details to the client.
+ */
+async function generateWithGemini(
+  client: GeminiClientLike,
+  userPrompt: string,
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
+  try {
+    const response = await client.models.generateContent({
+      model: env.GEMINI_MODEL,
+      contents: [{ role: "user", parts: [createPartFromText(userPrompt)] }],
+      config: {
+        systemInstruction: ASSISTANT_SYSTEM_INSTRUCTION,
+        temperature: 0.3,
+        // Thinking tokens count toward this cap. 500 was too small: reasoning
+        // alone used ~260-300 tokens and could truncate the answer before it
+        // listed the recommended listing IDs.
+        maxOutputTokens: 2048,
+        abortSignal: controller.signal,
+      },
+    });
+    return response.text ?? "";
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
  * Single source of truth for the Gemini-primary → Groq-fallback provider call.
  * Both the shopping path and the general/follow-up paths use this so safety,
  * error classification, and fallback semantics stay identical everywhere:
@@ -979,25 +1014,13 @@ function getGroqProvider(): GroqProvider | null {
  * no text at all.
  */
 async function generateWithProviders(userPrompt: string): Promise<string | null> {
-  getGeminiClient(); // throws InternalError if GEMINI_API_KEY is missing
+  const client = getGeminiClient(); // throws InternalError if GEMINI_API_KEY is missing
 
   try {
     logProviderEvent("attempt", "gemini");
-    const client = getGeminiClient();
-    const response = await client.models.generateContent({
-      model: env.GEMINI_MODEL,
-      contents: [{ role: "user", parts: [createPartFromText(userPrompt)] }],
-      config: {
-        systemInstruction: ASSISTANT_SYSTEM_INSTRUCTION,
-        temperature: 0.3,
-        // Thinking tokens count toward this cap. 500 was too small: reasoning
-        // alone used ~260-300 tokens and could truncate the answer before it
-        // listed the recommended listing IDs.
-        maxOutputTokens: 2048,
-      },
-    });
+    const answer = await generateWithGemini(client, userPrompt);
     logProviderEvent("success", "gemini");
-    return response.text ?? "";
+    return answer;
   } catch (error) {
     const classified = classifyProviderError("gemini", error);
     logProviderEvent("failure", "gemini", classified.message);

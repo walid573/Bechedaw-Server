@@ -1,12 +1,12 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 
-import { authenticate } from "../shared/middleware/authenticate";
-import { authorize } from "../shared/middleware/authorize";
-import { validate } from "../shared/middleware/validate";
-import { asyncHandler } from "../shared/middleware/error-handler";
-import { success } from "../shared/http/envelope";
-import { listAdminOrders, ORDER_STATUSES } from "../services/admin-order";
+import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
+import { validate } from "../shared/middleware/validate.ts";
+import { asyncHandler } from "../shared/middleware/error-handler.ts";
+import { success } from "../shared/http/envelope.ts";
+import { listAdminOrders, ORDER_STATUSES } from "../services/admin-order.ts";
 
 const router = Router();
 

@@ -1,4 +1,4 @@
-import mongoose, { Schema, model, models, type Model } from "mongoose";
+import mongoose, { Schema, model, type Model } from "mongoose";
 
 export const USER_ROLES = ["user", "seller", "admin"] as const;
 export const SELLER_STATUSES = ["none", "pending", "approved", "rejected"] as const;
@@ -78,5 +78,5 @@ export interface MarketplaceUser {
 }
 
 export const UserProfile: Model<MarketplaceUser> =
-  (models.UserProfile as Model<MarketplaceUser> | undefined) ??
+  (mongoose.models.UserProfile as Model<MarketplaceUser> | undefined) ??
   model<MarketplaceUser>("UserProfile", userSchema);
