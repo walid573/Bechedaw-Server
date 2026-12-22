@@ -172,17 +172,20 @@ function escapeRegExpLiteral(value: string): string {
 }
 
 /**
- * Builds an anchored, case-insensitive location matcher. Only two spellings
- * are unified (Chattogram/Chittagong); everything else must match the stored
- * location exactly (apart from case), so stored free-text locations keep
- * working without broad substring matching.
+ * Builds an anchored, case-insensitive location matcher. A selected city
+ * matches either the city itself or the city as the first comma-delimited
+ * segment of a stored "City, Area" location (e.g. "Dhaka, Dhanmondi").
+ * Only two spellings are unified (Chattogram/Chittagong); everything else
+ * is matched literally (apart from case) so free-text locations keep working
+ * without broad substring matching.
  */
 function locationFilterPattern(location: string): RegExp {
   const normalized = location.trim().toLowerCase();
-  if (normalized === "chattogram" || normalized === "chittagong") {
-    return /^\s*(chattogram|chittagong)\s*$/i;
-  }
-  return new RegExp(`^\\s*${escapeRegExpLiteral(location.trim())}\\s*$`, "i");
+  const cityPattern =
+    normalized === "chattogram" || normalized === "chittagong"
+      ? "(?:chattogram|chittagong)"
+      : escapeRegExpLiteral(location.trim());
+  return new RegExp(`^\\s*${cityPattern}(?:\\s*,.*)?\\s*$`, "i");
 }
 
 /**

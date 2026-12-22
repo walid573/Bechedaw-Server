@@ -58,7 +58,9 @@ const OriginList = z
  * - JWT_AUDIENCE: Audience (aud) expected in BetterAuth JWTs
  * - BETTER_AUTH_JWKS_URL: URL of the BetterAuth JWKS endpoint used to verify JWTs
  * - BETTER_AUTH_SECRET: Better Auth signing/encryption secret (min 32 chars)
- * - BETTER_AUTH_URL: Public base URL of the Better Auth server
+ * - BETTER_AUTH_URL: Public frontend origin where Better Auth is reached (the
+ *   Next.js app proxies `/api/auth/*` to this backend, so OAuth callbacks and
+ *   cookies use the frontend origin)
  * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
  * - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET: Optional Google OAuth credentials
  * - STRIPE_SECRET_KEY: Stripe test-mode secret key (sk_test_...; live keys rejected)

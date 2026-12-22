@@ -67,8 +67,8 @@ bun install
    - `JWT_AUDIENCE`: Audience (aud) expected in BetterAuth JWTs (e.g. `http://localhost:5000`)
    - `BETTER_AUTH_JWKS_URL`: URL where BetterAuth publishes public keys (`http://localhost:5000/api/auth/jwks`)
    - `BETTER_AUTH_SECRET`: Better Auth signing/encryption secret (min 32 chars)
-   - `BETTER_AUTH_URL`: Public base URL of the Better Auth server (e.g. `http://localhost:5000`)
-   - `CLIENT_ORIGINS`: Allowed frontend origins (comma-separated)
+   - `BETTER_AUTH_URL`: Public frontend origin where Better Auth is reached (e.g. `http://localhost:3000`). The Next.js app proxies `/api/auth/*` to this backend, so OAuth callbacks and cookies use this frontend origin.
+   - `CLIENT_ORIGINS`: Allowed frontend origins (comma-separated). The `BETTER_AUTH_URL` origin is trusted automatically.
    - `MONGODB_URI`: MongoDB connection string (required for database connectivity)
    - `MONGODB_DB_NAME`: Optional database name override (extracted from URI if not provided)
    - `MONGODB_NAME`: Alternative name for database (for compatibility)

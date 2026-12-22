@@ -18,12 +18,18 @@ const mongoClient = new MongoClient(buildConnectionUri());
 const dbName = getDatabaseName();
 const authDb = dbName ? mongoClient.db(dbName) : mongoClient.db();
 
+// With the frontend same-origin proxy, the canonical public auth URL is the
+// frontend origin; make sure it is always trusted even if it was omitted from
+// CLIENT_ORIGINS. Keep CLIENT_ORIGINS entries as configured.
+const canonicalAuthOrigin = new URL(env.BETTER_AUTH_URL).origin;
+const trustedOrigins = Array.from(new Set([canonicalAuthOrigin, ...env.CLIENT_ORIGINS]));
+
 export const auth = betterAuth({
   appName: "Bechedaw",
   database: mongodbAdapter(authDb),
   baseURL: env.BETTER_AUTH_URL,
   secret: env.BETTER_AUTH_SECRET,
-  trustedOrigins: env.CLIENT_ORIGINS,
+  trustedOrigins,
 
   emailAndPassword: {
     enabled: true,
