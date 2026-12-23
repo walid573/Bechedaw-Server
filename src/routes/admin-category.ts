@@ -38,9 +38,31 @@ const listQuerySchema = z.object({
 const categoryIdParamsSchema = z.object({ id: objectIdString });
 
 // Strict: unknown fields (listingCount, parentId, _id) are rejected with 400.
-// `image` is an uploaded Cloudinary URL (null clears it); `isActive` toggles
+// `image` is an uploaded Cloudinary URL (https), a safe local public-asset path
+// such as `/category-home.jpg`, or null to clear it. `isActive` toggles
 // public visibility without touching referenced listings.
-const categoryImageSchema = z.string().trim().url().max(2048).nullable();
+const SAFE_LOCAL_IMAGE_PATH = /^\/(?!\/)[A-Za-z0-9._~%\-/]+$/;
+
+function isValidCategoryImage(value: string): boolean {
+  if (SAFE_LOCAL_IMAGE_PATH.test(value)) {
+    return !value.split("/").some((segment) => segment === ".." || segment === ".");
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const categoryImageSchema = z
+  .string()
+  .trim()
+  .max(2048, "Image URL is too long")
+  .refine(isValidCategoryImage, {
+    message: "Image must be an https URL or a safe local path starting with /",
+  })
+  .nullable();
 
 const createBodySchema = z
   .object({
