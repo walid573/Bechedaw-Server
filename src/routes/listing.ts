@@ -116,6 +116,25 @@ const createListingSchema = z
 // Strict: server-managed fields (sellerId, status, approvedAt, approvedBy,
 // rejectionReason, views, timestamps) are rejected with 400 rather than
 // silently ignored. At least one editable field must be present.
+// Listing images may be absolute http(s) URLs (Cloudinary uploads) OR safe
+// local public-asset paths such as "/listing-books.jpg" — seeded and legacy
+// listings store local paths that are served from the app's public directory.
+// Reject protocol-relative (//host) and traversal (../) paths; mirror the
+// admin category image rule.
+const LISTING_IMAGE_PATH_PATTERN = /^\/(?!\/)[A-Za-z0-9._~%\-/]+$/;
+
+function isValidListingImage(value: string): boolean {
+  if (LISTING_IMAGE_PATH_PATTERN.test(value)) {
+    return !value.split("/").some((segment) => segment === ".." || segment === ".");
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 const updateListingSchema = z
   .object({
     title: z.string().trim().min(3).max(100).optional(),
@@ -124,7 +143,19 @@ const updateListingSchema = z
     price: z.number().int().min(1).optional(),
     categoryId: objectIdString.optional(),
     condition: z.enum(conditions).optional(),
-    images: z.array(z.string().url()).max(10).optional(),
+    images: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(2048)
+          .refine(isValidListingImage, {
+            message: "Each image must be an uploaded image URL or a local asset path",
+          }),
+      )
+      .max(10)
+      .optional(),
     location: z.string().trim().max(200).optional(),
   })
   .strict()

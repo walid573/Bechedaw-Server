@@ -217,9 +217,11 @@ interface LeanUser {
 /**
  * Paginated admin view of all marketplace payments.
  *
- * KPI counts deliberately respect search, date, provider and manual-review
- * filters but NOT the status filter, so a status-filtered page still shows the
- * full status breakdown. Counts are computed over the whole matching set.
+ * Rows respect every filter (status, search, provider, refund status,
+ * manual-review, date range). The status/refund/manual-review counts and
+ * amount totals are always GLOBAL — computed over the whole payments
+ * collection — so the tab badges and KPI cards remain authoritative no matter
+ * which filters are active. The filtered total for pagination is `meta.total`.
  */
 export async function listAdminPayments(options: {
   search?: string;
@@ -239,27 +241,21 @@ export async function listAdminPayments(options: {
   await expireStalePendingOrders({});
 
   const filter: Record<string, unknown> = {};
-  // Counts share every filter except `status`.
-  const countsFilter: Record<string, unknown> = {};
 
   if (options.status) filter.status = options.status;
   if (options.provider) {
     filter.provider = options.provider;
-    countsFilter.provider = options.provider;
   }
   if (options.refundStatus) {
     filter.refundStatus = options.refundStatus;
-    countsFilter.refundStatus = options.refundStatus;
   }
   if (options.requiresManualReview !== undefined) {
     filter.requiresManualReview = options.requiresManualReview;
-    countsFilter.requiresManualReview = options.requiresManualReview;
   }
   if (options.dateRange === "7d" || options.dateRange === "30d" || options.dateRange === "90d") {
     const days = options.dateRange === "7d" ? 7 : options.dateRange === "30d" ? 30 : 90;
     const from = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     filter.createdAt = { $gte: from };
-    countsFilter.createdAt = { $gte: from };
   }
 
   const term = options.search?.trim();
@@ -303,12 +299,15 @@ export async function listAdminPayments(options: {
     if (buyerIds.length > 0) orClauses.push({ buyerId: { $in: buyerIds } });
 
     filter.$or = orClauses;
-    countsFilter.$or = orClauses;
   }
 
   const sortOrder = options.sort === "oldest" ? 1 : -1;
   const skip = (options.page - 1) * options.limit;
 
+  // Status/refund/manual-review counts and amount totals are ALWAYS computed
+  // over the complete payments collection — authoritative global totals that
+  // never shrink with the active search/date/provider filters (the filtered
+  // total for pagination is `total` above). Rows keep every filter.
   const [
     total,
     docs,
@@ -328,17 +327,15 @@ export async function listAdminPayments(options: {
       .skip(skip)
       .limit(options.limit)
       .lean<LeanPayment[]>(),
-    Payment.countDocuments(countsFilter),
-    Payment.countDocuments({ ...countsFilter, status: "pending" }),
-    Payment.countDocuments({ ...countsFilter, status: "paid" }),
-    Payment.countDocuments({ ...countsFilter, status: "failed" }),
-    Payment.countDocuments({ ...countsFilter, status: "expired" }),
-    Payment.countDocuments({ ...countsFilter, status: "refunded" }),
-    Payment.countDocuments({ ...countsFilter, refundStatus: "processing" }),
-    Payment.countDocuments({ ...countsFilter, requiresManualReview: true }),
-    // Amount sums for the KPI cards share the same filter set as the counts.
+    Payment.countDocuments({}),
+    Payment.countDocuments({ status: "pending" }),
+    Payment.countDocuments({ status: "paid" }),
+    Payment.countDocuments({ status: "failed" }),
+    Payment.countDocuments({ status: "expired" }),
+    Payment.countDocuments({ status: "refunded" }),
+    Payment.countDocuments({ refundStatus: "processing" }),
+    Payment.countDocuments({ requiresManualReview: true }),
     Payment.aggregate<{ _id: PaymentStatus | null; amount: number }>([
-      { $match: countsFilter },
       { $group: { _id: "$status", amount: { $sum: "$amount" } } },
     ]),
   ]);
