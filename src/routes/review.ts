@@ -147,7 +147,7 @@ router.get(
 
     const [listings, sellers] = await Promise.all([
       Listing.find({ _id: { $in: listingIds } })
-        .select("title images")
+        .select("title images status")
         .lean(),
       UserProfile.find({ _id: { $in: sellerIds } })
         .select("name")
@@ -164,6 +164,10 @@ router.get(
         orderId: String(r.orderId),
         listingId: String(r.listingId),
         listingTitle: listing?.title ?? "Listing unavailable",
+        // Public listing route only resolves while active; sold/removed
+        // listings intentionally expose no public link.
+        listingPublicId:
+          listing && listing.status === "active" ? String(r.listingId) : null,
         listingImage:
           listing && Array.isArray(listing.images) && listing.images[0]
             ? listing.images[0]

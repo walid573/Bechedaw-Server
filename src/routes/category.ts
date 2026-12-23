@@ -4,11 +4,14 @@ import { Category } from "../models/category.ts";
 
 const router = Router();
 
-// GET /api/v1/categories
+// GET /api/v1/categories — active categories only. `$ne: false` also matches
+// legacy documents that predate the field (treated as active).
 router.get(
   "/",
   asyncHandler(async (req, res) => {
-    const categories = await Category.find({}).sort({ name: 1 }).lean();
+    const categories = await Category.find({ isActive: { $ne: false } })
+      .sort({ name: 1 })
+      .lean();
     res.json({ success: true, data: categories });
   }),
 );

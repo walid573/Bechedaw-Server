@@ -29,7 +29,7 @@ const paginationFields = {
 };
 
 const listingsQuerySchema = z.object({
-  status: z.enum(["pending", "active", "rejected", "sold"]).optional(),
+  status: z.enum(["pending", "active", "rejected", "sold", "removed"]).optional(),
   ...paginationFields,
 });
 

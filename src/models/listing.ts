@@ -21,10 +21,16 @@ export interface ListingDocument {
   condition: "new" | "like_new" | "good" | "fair";
   images: string[];
   location: string | null;
-  status: "pending" | "active" | "rejected" | "sold";
+  status: "pending" | "active" | "rejected" | "sold" | "removed";
   approvedAt: Date | null;
   approvedBy: mongoose.Types.ObjectId | null;
   rejectionReason: string | null;
+  /** Admin-curated homepage feature flag. Only meaningful while `active`. */
+  isFeatured: boolean;
+  /** Soft-removal audit fields (set when an admin removes an active listing). */
+  removedAt: Date | null;
+  removedBy: mongoose.Types.ObjectId | null;
+  removalReason: string | null;
   /** Public detail-page view count used for popularity sorting. Server-managed only. */
   views: number;
   createdAt: Date;
@@ -37,7 +43,7 @@ export interface ListingModel extends Model<ListingDocument> {
   ) => Promise<ListingDocument[]>;
   findByCategoryAndStatus: (
     categoryId: mongoose.Types.ObjectId,
-    status: "active" | "pending" | "rejected" | "sold",
+    status: "active" | "pending" | "rejected" | "sold" | "removed",
   ) => Promise<ListingDocument[]>;
 }
 
@@ -84,8 +90,27 @@ const listingSchema = new Schema<ListingDocument, ListingModel>(
     },
     status: {
       type: String,
-      enum: ["pending", "active", "rejected", "sold"],
+      enum: ["pending", "active", "rejected", "sold", "removed"],
       default: "pending",
+    },
+    // Server-managed (admin feature/unfeature only). Legacy documents without
+    // the flag read as false; featured queries always also filter active.
+    isFeatured: {
+      type: Boolean,
+      default: false,
+    },
+    removedAt: {
+      type: Date,
+      default: null,
+    },
+    removedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "UserProfile",
+      default: null,
+    },
+    removalReason: {
+      type: String,
+      default: null,
     },
     approvedAt: {
       type: Date,
@@ -126,6 +151,8 @@ listingSchema.index({ categoryId: 1, status: 1, price: 1 });
 listingSchema.index({ status: 1, createdAt: -1 });
 listingSchema.index({ status: 1, views: -1, createdAt: -1 });
 listingSchema.index({ status: 1, title: 1 });
+// Featured homepage query: active + featured, newest first.
+listingSchema.index({ status: 1, isFeatured: 1, createdAt: -1 });
 
 // Helper methods
 listingSchema.statics.findActiveSellerListings = function (

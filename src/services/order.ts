@@ -1025,7 +1025,8 @@ export async function confirmOrder(
     try {
       const sold = await Listing.findOneAndUpdate(
         { _id: existing!.listingId, status: "active" },
-        { $set: { status: "sold" } },
+        // A sold listing must never remain featured on the homepage.
+        { $set: { status: "sold", isFeatured: false } },
         { returnDocument: "after", runValidators: true, session: session ?? null },
       ).lean();
       if (!sold) throw new ConflictError("Listing is no longer available to confirm");
@@ -1169,5 +1170,87 @@ export async function confirmDelivery(
     orderNumber: updated.orderNumber,
     status: "delivered",
     deliveredAt: toIso(updated.deliveredAt) ?? now.toISOString(),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Paid-order receipt (owning buyer only)                              */
+/* ------------------------------------------------------------------ */
+
+export interface OrderReceiptDto {
+  brand: string;
+  orderId: string;
+  orderNumber: string;
+  /** Stripe payment reference for the buyer's own transaction. */
+  paymentReference: string | null;
+  purchaseDate: string | null;
+  productTitle: string;
+  productPrice: number;
+  totalPaid: number;
+  currency: string;
+  buyerName: string;
+  sellerName: string;
+  paymentStatus: PaymentStatus;
+  orderStatus: OrderStatus;
+}
+
+/**
+ * Receipt data for a successfully paid order. Restricted to the owning
+ * buyer (404-masked for everyone else, including the seller) and to orders
+ * whose linked payment is `paid` — refunded/failed/expired payments have a
+ * different `Payment.status` and never produce a receipt. Only names the
+ * buyer already sees on the order detail are exposed (no emails/addresses).
+ */
+export async function getOrderReceipt(
+  orderId: string,
+  user: AuthUser,
+): Promise<OrderReceiptDto> {
+  const order = await Order.findById(orderId).lean<OrderDocument | null>();
+  if (!order || String(order.buyerId) !== user._id) {
+    throw new NotFoundError("Order");
+  }
+
+  // Authoritative paid-payment lookup (not the denormalised order fields):
+  // the one-paid-payment-per-order index guarantees at most one match.
+  const payment = await Payment.findOne({ orderId: order._id, status: "paid" })
+    .select("amount currency status paidAt providerPaymentIntentId providerSessionId")
+    .lean<{
+      amount: number;
+      currency: string;
+      status: PaymentStatus;
+      paidAt: Date | null;
+      providerPaymentIntentId: string | null;
+      providerSessionId: string;
+    } | null>();
+  if (!payment) {
+    throw new ConflictError("A receipt is only available after a successful payment", {
+      paymentStatus: null,
+    });
+  }
+
+  const [listing, users] = await Promise.all([
+    Listing.findById(order.listingId).select("title price").lean(),
+    UserProfile.find({
+      _id: { $in: uniqueObjectIds([order.buyerId, order.sellerId]) },
+    })
+      .select("name")
+      .lean<Array<{ _id: Types.ObjectId; name: string }>>(),
+  ]);
+  const nameById = new Map(users.map((u) => [String(u._id), u.name]));
+
+  return {
+    brand: "Bechedaw",
+    orderId: String(order._id),
+    orderNumber: order.orderNumber,
+    paymentReference: payment.providerPaymentIntentId ?? payment.providerSessionId ?? null,
+    purchaseDate: toIso(payment.paidAt) ?? toIso(order.paidAt),
+    productTitle: listing?.title ?? "Listing unavailable",
+    productPrice: payment.amount,
+    totalPaid: payment.amount,
+    currency: payment.currency,
+    buyerName: nameById.get(String(order.buyerId)) ?? "Bechedaw buyer",
+    sellerName: nameById.get(String(order.sellerId)) ?? "Bechedaw seller",
+    paymentStatus: payment.status,
+    orderStatus: order.status,
   };
 }

@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
+import { Types } from "mongoose";
 
 import { authenticate } from "../shared/middleware/authenticate.ts";
 import { authorize } from "../shared/middleware/authorize.ts";
@@ -7,7 +8,7 @@ import { validate } from "../shared/middleware/validate.ts";
 import { asyncHandler } from "../shared/middleware/error-handler.ts";
 import { success } from "../shared/http/envelope.ts";
 import { SELLER_STATUSES } from "../models/user.ts";
-import { listAdminSellers } from "../services/admin-seller.ts";
+import { getAdminSellerDetail, listAdminSellers } from "../services/admin-seller.ts";
 
 const router = Router();
 
@@ -52,6 +53,33 @@ router.get(
       limit: query.limit,
     });
     res.json(success(data, "Admin sellers loaded", { ...meta }));
+  }),
+);
+
+const objectIdString = z
+  .string()
+  .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
+
+const sellerDetailParamsSchema = z.object({ id: objectIdString });
+
+const sellerDetailQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+/* GET /api/v1/admin/sellers/:id - full seller inspection (listings paginated) */
+
+router.get(
+  "/:id",
+  validate({ params: sellerDetailParamsSchema, query: sellerDetailQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.validatedParams as z.infer<typeof sellerDetailParamsSchema>;
+    const query = req.validatedQuery as z.infer<typeof sellerDetailQuerySchema>;
+    const detail = await getAdminSellerDetail(id, {
+      page: query.page,
+      limit: query.limit,
+    });
+    res.json(success(detail, "Admin seller detail loaded"));
   }),
 );
 

@@ -18,6 +18,9 @@ export const NOTIFICATION_TYPES = [
   "refund_completed",
   "order_refunded",
   "review_moderated",
+  "listing_removed",
+  "seller_suspended",
+  "seller_restored",
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -38,6 +41,9 @@ export const NotificationType = {
   REFUND_COMPLETED: "refund_completed" as const,
   ORDER_REFUNDED: "order_refunded" as const,
   REVIEW_MODERATED: "review_moderated" as const,
+  LISTING_REMOVED: "listing_removed" as const,
+  SELLER_SUSPENDED: "seller_suspended" as const,
+  SELLER_RESTORED: "seller_restored" as const,
 } as const;
 
 export interface CreateNotificationInput {

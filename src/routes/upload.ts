@@ -8,6 +8,7 @@ import {
 } from "../shared/http/errors.ts";
 import { asyncHandler } from "../shared/middleware/error-handler.ts";
 import { authenticate } from "../shared/middleware/authenticate.ts";
+import { authorize } from "../shared/middleware/authorize.ts";
 import { requireApprovedSeller } from "../shared/middleware/requireApprovedSeller.ts";
 import { avatarUploadRateLimit } from "../shared/middleware/avatar-upload-rate-limit.ts";
 import { validate } from "../shared/middleware/validate.ts";
@@ -15,6 +16,7 @@ import type { AuthenticatedRequest } from "../shared/middleware/auth.ts";
 import {
   isCloudinaryConfigured,
   uploadAvatarImage,
+  uploadCategoryImage,
   uploadListingImage,
 } from "../config/cloudinary.ts";
 import { parseImageDataUrl } from "../shared/validation/image.ts";
@@ -159,6 +161,52 @@ router.post(
 
     res.json(
       success({ secure_url, public_id }, "Listing image uploaded"),
+    );
+  }),
+);
+
+/**
+ * POST /api/v1/uploads/categories - uploads a category image to Cloudinary.
+ *
+ * Admin-only (category management is admin-gated everywhere else). Reuses the
+ * shared image validation/Cloudinary contract; the returned `secure_url` is
+ * persisted via the admin category create/update endpoints.
+ */
+router.post(
+  "/categories",
+  authorize("admin"),
+  validate({ body: uploadSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    void req.user;
+    const { image } = req.validatedBody as z.infer<typeof uploadSchema>;
+
+    if (!isCloudinaryConfigured()) {
+      res.status(503).json(
+        failure(
+          "Category image upload is temporarily unavailable. Cloudinary is not configured.",
+          "SERVICE_UNAVAILABLE",
+        ),
+      );
+      return;
+    }
+
+    parseImageDataUrl(image);
+
+    let secure_url: string;
+    let public_id: string;
+    try {
+      const uploaded = await uploadCategoryImage(image);
+      secure_url = uploaded.secure_url;
+      public_id = uploaded.public_id;
+    } catch (error) {
+      console.error(
+        `[upload] Cloudinary category image upload failed: ${formatProviderErrorForLog(error)}`,
+      );
+      throw new ProviderError(PROVIDER_PUBLIC_MESSAGES.upload);
+    }
+
+    res.json(
+      success({ secure_url, public_id }, "Category image uploaded"),
     );
   }),
 );

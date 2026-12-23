@@ -13,6 +13,7 @@ import {
   createOrder,
   getBuyerOrderSummary,
   getOrderById,
+  getOrderReceipt,
   listBuyerOrders,
   shipOrder,
   ORDER_STATUSES,
@@ -167,6 +168,19 @@ router.get(
     const { id } = req.validatedParams as z.infer<typeof orderIdParamsSchema>;
     const order = await getOrderById(id, user);
     res.json(success(order, "Order loaded"));
+  }),
+);
+
+// GET /api/v1/orders/:id/receipt — owning buyer only, paid orders only
+router.get(
+  "/:id/receipt",
+  authenticate,
+  validate({ params: orderIdParamsSchema }),
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const user = req.user as AuthUser;
+    const { id } = req.validatedParams as z.infer<typeof orderIdParamsSchema>;
+    const receipt = await getOrderReceipt(id, user);
+    res.json(success(receipt, "Order receipt loaded"));
   }),
 );
 

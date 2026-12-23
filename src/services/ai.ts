@@ -1108,7 +1108,8 @@ export interface ListingFilters {
   category?: string;
   minPrice?: number;
   maxPrice?: number;
-  condition?: string;
+  /** Exact DB condition, or "not brand new" for used/second-hand requests. */
+  condition?: string | { $ne: string };
   location?: string;
 }
 
@@ -1119,14 +1120,21 @@ function escapeRegExp(value: string): string {
 /**
  * Case-insensitive, anchored location match (e.g. "dhaka" matches "Dhaka" and
  * "Dhaka, Dhaka") while staying bounded so partial/unrelated values cannot
- * match.
+ * match. Each canonical city expands to its spelling variants so listings
+ * stored as "Chittagong" are found for a "Chattogram" request.
  */
 export function buildLocationFilter(location: string): {
   $regex: string;
   $options: string;
 } {
+  const normalized = location.trim().toLowerCase();
+  const variants =
+    CITY_ALIASES.find((city) => city.canonical === normalized)?.variants ??
+    [normalized];
+  const alternation = variants.map(escapeRegExp).join("|");
+
   return {
-    $regex: `^${escapeRegExp(location.trim())}(?:\\s*,\\s*.+)?$`,
+    $regex: `^(?:${alternation})(?:\\s*,\\s*.+)?$`,
     $options: "i",
   };
 }
@@ -1145,14 +1153,72 @@ export function parsePriceAmount(
   return rawUnit?.toLowerCase() === "k" ? value * 1000 : value;
 }
 
-// "under ৳30,000", "below ৳30,000", "under 30k", "below 30k", "under 5000 BDT".
+// Budget ceiling: "under ৳30,000", "below 30k", "within 15k", "maximum 10000
+// taka", "at most 5000", "no more than 20000", "cheaper than 8000", "< 30000".
 // The optional currency marker accepts ৳ / Tk / BDT / taka before the number;
 // an optional unit after the number applies the "k" (thousand) multiplier.
 const MAX_PRICE_PATTERN =
-  /(?:\b(?:under|below|less than|max|maximum|upto|up to)\b|<)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+  /(?:\b(?:under|below|less than|within|max|maximum|upto|up to|at most|no more than|not more than|cheaper than|around)\b|<)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
 
+// Budget floor: "above 5000", "over 25k", "at least 3000", "starting from 10000".
+// Matched only after ceiling expressions have been removed, so "no more than
+// 5000" can never leave a stray "more than" floor behind.
 const MIN_PRICE_PATTERN =
-  /(?:\b(?:above|over|greater than|min|minimum)\b|>)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+  /(?:\b(?:above|over|greater than|min|minimum|at least|starting from|starting at|more than|from)\b|>)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+
+// Budget range: "between 5000 and 15000".
+const BETWEEN_PRICE_PATTERN =
+  /\bbetween\s+(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?\s*(?:and|to)\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+
+// "budget of 20000", "budget is 5000", "budget 15000".
+const BUDGET_CEILING_PATTERN =
+  /\bbudget\s*(?:is|of)?\s*(?:৳|tk\.?|bdt|taka)?\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?/i;
+
+// Last-resort budget ceiling: a standalone currency-qualified amount with no
+// budget keyword at all — "wireless headphones ৳5,000", "25000 taka". Only
+// used when no explicit ceiling/floor/range expression was recognised, so it
+// can never override a parsed budget.
+const STANDALONE_AMOUNT_PATTERN =
+  /(?:৳|tk\.?|bdt|taka)\s*([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)?|\b([\d,]+(?:\.\d+)?)\s*(k\b|tk\b|bdt\b|taka\b)/i;
+
+/**
+ * Bangladeshi cities with common spelling variants. Detection uses word
+ * boundaries; filtering expands each canonical city to its variants so
+ * listings stored as "Chittagong" are still found when a user asks for
+ * "Chattogram" (and vice versa).
+ */
+const CITY_ALIASES: ReadonlyArray<{ canonical: string; variants: string[] }> = [
+  { canonical: "dhaka", variants: ["dhaka"] },
+  { canonical: "chattogram", variants: ["chattogram", "chittagong"] },
+  { canonical: "sylhet", variants: ["sylhet"] },
+  { canonical: "rajshahi", variants: ["rajshahi"] },
+  { canonical: "khulna", variants: ["khulna"] },
+  { canonical: "barishal", variants: ["barishal", "barisal"] },
+  { canonical: "rangpur", variants: ["rangpur"] },
+  { canonical: "mymensingh", variants: ["mymensingh"] },
+  { canonical: "cumilla", variants: ["cumilla", "comilla"] },
+  { canonical: "narayanganj", variants: ["narayanganj"] },
+  { canonical: "gazipur", variants: ["gazipur"] },
+  { canonical: "cox's bazar", variants: ["cox'?s? bazar", "cox'?s? bazaar"] },
+];
+
+const CITY_MATCHERS = CITY_ALIASES.map((city) => ({
+  canonical: city.canonical,
+  pattern: new RegExp(`\\b(?:${city.variants.map(escapeRegExp).join("|")})\\b`, "i"),
+}));
+
+/**
+ * Strip every recognised budget expression from a message so that floor
+ * detection cannot re-match fragments of an already-consumed ceiling (e.g.
+ * "no more than 5000" leaving "more than 5000" behind).
+ */
+function stripBudgetExpressions(text: string): string {
+  return text
+    .replace(BETWEEN_PRICE_PATTERN, " ")
+    .replace(MAX_PRICE_PATTERN, " ")
+    .replace(BUDGET_CEILING_PATTERN, " ")
+    .replace(MIN_PRICE_PATTERN, " ");
+}
 
 /**
  * Raw listing record shape returned by the listing service (lean documents).
@@ -1212,13 +1278,29 @@ export function setListingRetrievalForTesting(
  * existing listActiveListings service. Only active listings are ever returned.
  * No duplicate listing retrieval implementation is created here.
  */
-async function retrieveCandidateListings(
+export interface CandidateListingResult {
+  items: ListingContextItem[];
+  /**
+   * True when the keyword ($text) search returned nothing and the filter-only
+   * fallback retrieved the candidates. These listings match the user's
+   * budget/location/condition filters but may not include the requested
+   * product — the prompt tells the model to say so explicitly.
+   */
+  keywordFallback: boolean;
+}
+
+export async function retrieveCandidateListings(
   filters: ListingFilters,
-): Promise<ListingContextItem[]> {
+): Promise<CandidateListingResult> {
   const filter: Record<string, unknown> = { status: "active" };
 
   if (filters.q) {
-    filter.$text = { $search: filters.q };
+    // Search with cleaned product keywords, not the whole raw sentence —
+    // filler words ("I need", "under 30000") would never match titles.
+    const keywords = extractKeywords(filters.q);
+    if (keywords) {
+      filter.$text = { $search: keywords };
+    }
   }
 
   if (filters.category) {
@@ -1229,7 +1311,7 @@ async function retrieveCandidateListings(
       filter.categoryId = (categoryDoc as { _id: unknown })._id;
     } else {
       // Category does not exist — no matches possible.
-      return [];
+      return { items: [], keywordFallback: false };
     }
   }
 
@@ -1250,14 +1332,32 @@ async function retrieveCandidateListings(
 
   // Sort newest first; limit context size to control token cost.
   const sort: Record<string, 1 | -1> = { createdAt: -1 };
-  const listings = await (listingRetrievalOverride ?? listActiveListings)(
-    filter,
-    sort,
-    1,
-    MAX_CONTEXT_LISTINGS,
-  );
+  const runQuery = () =>
+    (listingRetrievalOverride ?? listActiveListings)(
+      filter,
+      sort,
+      1,
+      MAX_CONTEXT_LISTINGS,
+    );
 
-  return (listings as RawListingRecord[]).map(toListingContextItem);
+  let listings = await runQuery();
+  let keywordFallback = false;
+
+  // Fallback: full-text search matches literal title/description tokens only,
+  // so natural-language product names can yield zero rows even when listings
+  // matching the budget/location/condition filters exist. Retry without the
+  // keyword filter (all other constraints preserved) so the model still
+  // receives real candidates — it is told these may be alternatives only.
+  if (listings.length === 0 && filter.$text) {
+    delete filter.$text;
+    keywordFallback = true;
+    listings = await runQuery();
+  }
+
+  return {
+    items: (listings as RawListingRecord[]).map(toListingContextItem),
+    keywordFallback,
+  };
 }
 
 /**
@@ -1313,45 +1413,245 @@ function validateRecommendedIds(
  * Extract candidate listing IDs mentioned in the user's message using a simple
  * heuristic. This is a best-effort hint for retrieval, not a trust boundary.
  */
+/**
+ * Filler words stripped before full-text search so natural-language shopping
+ * requests ("I need a used iPhone under 30000 BDT in Dhaka") reduce to their
+ * product keywords ("iphone dhaka") instead of matching nothing.
+ */
+const SEARCH_STOPWORDS = new Set([
+  // Articles, pronouns, prepositions, conjunctions.
+  "a", "an", "the", "i", "im", "my", "me", "mine", "we", "us", "you", "your",
+  "yours", "he", "she", "they", "them", "their", "for", "to", "of", "in", "on",
+  "at", "by", "with", "and", "or", "but", "nor", "so", "from", "into", "about",
+  "after", "before", "between", "please",
+  // Request verbs and helper phrasing.
+  "need", "needs", "want", "wants", "wanna", "gonna", "looking", "look",
+  "find", "show", "get", "got", "give", "buy", "buying", "purchase",
+  "purchasing", "search", "searching", "browse", "browsing", "explore",
+  "check", "see", "tell", "let", "help", "seek", "seeking",
+  // Quantity and budget words (amounts are parsed separately).
+  "some", "any", "anyone", "anybody", "someone", "somebody", "just", "only",
+  "under", "below", "over", "above", "less", "least", "than", "more", "most",
+  "around", "near", "nearby", "budget", "within", "max", "maximum", "min",
+  "minimum", "price", "priced", "pricing", "cost", "costs", "costing",
+  "taka", "bdt", "tk", "range", "much", "many", "worth",
+  // Condition words are mapped to condition filters, not keywords.
+  "new", "condition", "brand", "second", "hand", "pre", "owned", "sealed",
+  // Generic marketplace nouns that never identify a product.
+  "item", "items", "product", "products", "listing", "listings", "option",
+  "options", "kind", "sort", "type", "types", "model", "version", "thing",
+  "things", "stuff", "seller", "sellers", "shop", "store", "market", "site",
+  "website", "app", "platform",
+  // Recommendation phrasing.
+  "recommend", "recommended", "recommendation", "recommendations", "suggest",
+  "suggestion", "suggestions", "advice", "idea", "ideas",
+  // Copulas, auxiliaries, question words.
+  "can", "could", "would", "should", "shall", "may", "might", "must", "will",
+  "do", "does", "did", "is", "are", "was", "were", "be", "been", "being",
+  "am", "have", "has", "had", "having", "that", "this", "these", "those",
+  "it", "its", "there", "here", "what", "which", "who", "whom", "whose",
+  "how", "where", "when", "why", "if", "not", "no", "yes", "very", "really",
+  "quite", "also", "still", "available", "sale", "selling", "sold", "cheap",
+  "cheapest", "affordable", "good", "nice", "great", "decent", "better",
+  "best", "something", "anything", "everything", "nothing", "one", "ones",
+  "two", "thanks", "thank", "hello", "hi", "hey", "ok", "okay", "pls", "plz",
+  "today", "now",
+  // City names — locations are handled by the location filter.
+  "dhaka", "chattogram", "chittagong", "sylhet", "rajshahi", "khulna",
+  "barishal", "barisal", "rangpur", "mymensingh", "cumilla", "comilla",
+  "narayanganj", "gazipur", "bazar", "bazaar", "cox",
+]);
+
+/**
+ * Conversational filler phrases removed before tokenising, so wording like
+ * "can you please show me" contributes no keywords.
+ */
+const FILLER_PHRASES: RegExp[] = [
+  /\bi(?:'m| am)?\s+(?:looking|searching|browsing)\s+(?:for|to\s+buy|at)\b/gi,
+  /\bcan\s+you\s+(?:please\s+)?(?:recommend|suggest|show|find|help)\b/gi,
+  /\b(?:please\s+)?(?:show|find|recommend|suggest)\s+me\b/gi,
+  /\bdo\s+you\s+have\b/gi,
+  /\b(?:i\s+would\s+like|\bi'd\s+like)\s+to\s+(?:buy|see|get)\b/gi,
+  /\bi\s+(?:want|need)\s+to\s+(?:buy|get)\b/gi,
+  /\bhelp\s+me\s+(?:find|get)\b/gi,
+  /\banyone\s+(?:selling|have|got)\b/gi,
+  /\bis\s+there\s+(?:any|a|an)\b/gi,
+  /\bare\s+there\s+any\b/gi,
+  /\bfor\s+sale\b/gi,
+  /\bhow\s+much\s+(?:is|are|for)\b/gi,
+  /\b(?:any|some)\s+(?:good|nice|decent)\b/gi,
+  /\bi\s+(?:want|need|mean)\b/gi,
+];
+
+/**
+ * Loose synonym families used only to BROADEN full-text search ($text search
+ * is OR-based, so extra terms can never over-constrain a query). Product
+ * names are preserved; synonyms only add fallback candidates for the model to
+ * judge.
+ */
+const SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
+  ["phone", "mobile", "smartphone", "cellphone"],
+  ["laptop", "macbook"],
+  ["tv", "television"],
+  ["bicycle", "bike", "cycle"],
+  ["headphone", "earphone", "headset"],
+  ["football", "soccer"],
+  ["sofa", "couch"],
+  ["table", "desk"],
+];
+
+/**
+ * Conservative singularisation so plural product words ("headphones",
+ * "books", "shoes") match listings titled in the singular. Words ending in
+ * "ss"/"us"/"is" are left untouched to avoid mangling real product names.
+ */
+function singularizeToken(token: string): string {
+  if (
+    token.length > 3 &&
+    token.endsWith("s") &&
+    !token.endsWith("ss") &&
+    !token.endsWith("us") &&
+    !token.endsWith("is")
+  ) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
+/**
+ * Reduce a raw shopping message to its searchable product keywords: filler
+ * phrases and budget expressions are removed first (budgets become explicit
+ * min/max filters), then stopword and single-character tokens are dropped,
+ * plurals are singularised, and close synonyms are added to broaden the
+ * OR-based full-text search. Returns an empty string when nothing searchable
+ * remains.
+ */
+export function extractKeywords(message: string): string {
+  let text = stripBudgetExpressions(message).replace(STANDALONE_AMOUNT_PATTERN, " ");
+  for (const phrase of FILLER_PHRASES) {
+    text = text.replace(phrase, " ");
+  }
+
+  const tokens = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09FF\s'-]/g, " ")
+    .split(/\s+/)
+    .map((token) => token.replace(/^['-]+|['-]+$/g, ""))
+    .filter((token) => token.length > 1 && !SEARCH_STOPWORDS.has(token))
+    .map(singularizeToken);
+
+  const expanded: string[] = [];
+  for (const token of new Set(tokens)) {
+    expanded.push(token);
+    const group = SYNONYM_GROUPS.find((candidates) => candidates.includes(token));
+    if (group) {
+      for (const synonym of group) {
+        if (synonym !== token) expanded.push(synonym);
+      }
+    }
+  }
+
+  return Array.from(new Set(expanded)).join(" ").trim();
+}
+
+/**
+ * Infer structured listing filters from a natural-language shopping message:
+ * budget (ceiling, floor, range, "budget of N"), condition (including
+ * used/second-hand phrasing), and location (word-boundary city match with
+ * spelling aliases). The raw message is kept as the keyword source; it is
+ * cleaned downstream by `extractKeywords`.
+ */
 export function extractSearchTerms(message: string): ListingFilters {
   const lower = message.toLowerCase();
   const filters: ListingFilters = {};
 
-  // Keyword search term (the whole message).
+  // Keyword search term (the whole message; cleaned downstream for search).
   filters.q = message.trim();
 
-  // Heuristic: detect price ceilings like "under ৳30,000", "below 30k", "< 30000".
-  const maxPriceMatch = lower.match(MAX_PRICE_PATTERN);
-  if (maxPriceMatch) {
-    const parsed = parsePriceAmount(maxPriceMatch[1], maxPriceMatch[2]);
-    if (parsed !== undefined) filters.maxPrice = parsed;
+  // Budget range first: "between 5000 and 15000".
+  const betweenMatch = lower.match(BETWEEN_PRICE_PATTERN);
+  if (betweenMatch) {
+    const min = parsePriceAmount(betweenMatch[1], betweenMatch[2]);
+    const max = parsePriceAmount(betweenMatch[3], betweenMatch[4]);
+    if (min !== undefined) filters.minPrice = min;
+    if (max !== undefined) filters.maxPrice = max;
   }
 
-  // Heuristic: detect price floors like "above 5000", "over 25k", "> 5000".
-  const minPriceMatch = lower.match(MIN_PRICE_PATTERN);
-  if (minPriceMatch) {
-    const parsed = parsePriceAmount(minPriceMatch[1], minPriceMatch[2]);
-    if (parsed !== undefined) filters.minPrice = parsed;
+  // Budget ceilings, matched on the raw text.
+  if (filters.maxPrice === undefined) {
+    const maxPriceMatch = lower.match(MAX_PRICE_PATTERN);
+    if (maxPriceMatch) {
+      const parsed = parsePriceAmount(maxPriceMatch[1], maxPriceMatch[2]);
+      if (parsed !== undefined) filters.maxPrice = parsed;
+    }
+  }
+  if (filters.maxPrice === undefined) {
+    const budgetMatch = lower.match(BUDGET_CEILING_PATTERN);
+    if (budgetMatch) {
+      const parsed = parsePriceAmount(budgetMatch[1], budgetMatch[2]);
+      if (parsed !== undefined) filters.maxPrice = parsed;
+    }
   }
 
-  // Condition detection.
-  const conditionMatch = lower.match(/\b(new|like.?new|good|fair)\b/);
-  if (conditionMatch) {
-    const raw = conditionMatch[1];
-    if (!raw) return filters;
-    const normalized = raw.replace(/\./g, "").replace(/_/g, "");
-    if (normalized === "likenew") filters.condition = "like_new";
-    else if (["new", "good", "fair"].includes(normalized)) filters.condition = normalized;
+  // Budget floors, matched only on the ceiling-stripped text so "no more than
+  // 5000" can never leak a stray "more than 5000" floor.
+  const budgetStripped = stripBudgetExpressions(lower);
+  if (filters.minPrice === undefined) {
+    const minPriceMatch = budgetStripped.match(MIN_PRICE_PATTERN);
+    if (minPriceMatch) {
+      const parsed = parsePriceAmount(minPriceMatch[1], minPriceMatch[2]);
+      if (parsed !== undefined) filters.minPrice = parsed;
+    }
   }
 
-  // Location detection — capture common Bangladeshi city names.
-  const cities = [
-    "dhaka", "chattogram", "chittagong", "sylhet", "rajshahi", "khulna",
-    "barishal", "rangpur", "mymensingh", "comilla", "narayanganj", "gazipur",
-  ];
-  for (const city of cities) {
-    if (lower.includes(city)) {
-      filters.location = city;
+  // Standalone currency-qualified amount as a last-resort ceiling.
+  if (filters.maxPrice === undefined && filters.minPrice === undefined) {
+    const standaloneMatch = budgetStripped.match(STANDALONE_AMOUNT_PATTERN);
+    if (standaloneMatch) {
+      const parsed = standaloneMatch[1] !== undefined
+        ? parsePriceAmount(standaloneMatch[1], standaloneMatch[2])
+        : parsePriceAmount(standaloneMatch[3], standaloneMatch[4]);
+      if (parsed !== undefined) filters.maxPrice = parsed;
+    }
+  }
+
+  // Condition detection. Explicit condition words map to exact DB values;
+  // bare "good"/"fair" only count when tied to "condition"/"quality" so a
+  // phrase like "a good laptop" does not over-constrain the search.
+  const likeNew = /\blike[\s-]?new\b/.test(lower);
+  const brandNew = /\b(?:brand[\s-]?new|factory[\s-]?sealed|unopened|unused)\b/.test(lower);
+  const plainNew = /\bnew\b/.test(lower);
+  const goodCondition =
+    /\bgood\s+(?:condition|quality)\b|\bcondition\s+(?:is\s+)?good\b|\bin\s+good\s+(?:condition|state)\b/.test(lower);
+  const fairCondition =
+    /\bfair\s+(?:condition|quality)\b|\bcondition\s+(?:is\s+)?fair\b|\bin\s+fair\s+(?:condition|state)\b/.test(lower);
+  const usedCondition =
+    /\b(?:used|second[\s-]?hand|pre[\s-]?owned|preowned)\b/.test(lower);
+
+  const exactCondition = likeNew
+    ? "like_new"
+    : brandNew || plainNew
+      ? "new"
+      : goodCondition
+        ? "good"
+        : fairCondition
+          ? "fair"
+          : undefined;
+
+  if (exactCondition === "new" && usedCondition) {
+    // "new or used" — contradictory request; leave the condition unfiltered.
+  } else if (exactCondition) {
+    filters.condition = exactCondition;
+  } else if (usedCondition) {
+    // Used/second-hand: any wearable condition except brand new.
+    filters.condition = { $ne: "new" };
+  }
+
+  // Location detection — word-boundary city match with spelling aliases,
+  // canonicalised (a "chittagong" request becomes a "chattogram" filter).
+  for (const city of CITY_MATCHERS) {
+    if (city.pattern.test(lower)) {
+      filters.location = city.canonical;
       break;
     }
   }
@@ -1529,7 +1829,10 @@ function buildConversationContext(
  * Build the listing context portion of the prompt. Only safe public fields are
  * included — never seller private data, internal fields, or inactive listings.
  */
-function buildListingContext(listings: ListingContextItem[]): string {
+function buildListingContext(
+  listings: ListingContextItem[],
+  keywordFallback = false,
+): string {
   if (listings.length === 0) {
     return "\n\nNo active listings match the user's criteria.\n";
   }
@@ -1539,7 +1842,11 @@ function buildListingContext(listings: ListingContextItem[]): string {
       `- ID: ${listing.id} | Title: ${listing.title} | Price: ৳${listing.price.toLocaleString()} | Condition: ${listing.condition} | Location: ${listing.location ?? "Bangladesh"}`,
   );
 
-  return `\n\nAvailable active listings (reference these IDs only):\n${lines.join("\n")}\n`;
+  const fallbackNote = keywordFallback
+    ? "\nNOTE: The user's product words did not match any listing title or description. The listings above match the user's budget, location and/or condition filters only, and may not include the requested product. Say plainly when there is no exact match and present these listings strictly as alternatives.\n"
+    : "";
+
+  return `\n\nAvailable active listings (reference these IDs only):\n${lines.join("\n")}\n${fallbackNote}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1602,7 +1909,8 @@ export async function handleAssistantRequest(
 
   // 1. Infer search intent and retrieve active listings (reuse existing service).
   const filters = extractSearchTerms(intent.shoppingText || message);
-  const contextListings = await retrieveCandidateListings(filters);
+  const candidates = await retrieveCandidateListings(filters);
+  const contextListings = candidates.items;
 
   // No active listings match via literal search. For follow-up references
   // ("cheaper ones", "which one", "in better condition") route to the model
@@ -1631,7 +1939,7 @@ export async function handleAssistantRequest(
 
   // 2. Build grounded prompt with only safe public context.
   const conversationContext = buildConversationContext(conversation);
-  const listingContext = buildListingContext(contextListings);
+  const listingContext = buildListingContext(contextListings, candidates.keywordFallback);
   const promptMessage = sellerOnboardingAnswer ? intent.shoppingText : message;
   const socialContext =
     intent.kind === "mixed" &&
@@ -1647,7 +1955,25 @@ ${listingContext}
 
 Instructions: Answer the user's shopping question using ONLY the available
 active listings above as context. Recommend listing IDs from the context only.
-If no listings match, say so plainly. Be concise and helpful.
+
+MATCH HONESTY (important):
+- State clearly whether the context contains an exact match for the requested
+  product. If it only contains loosely related alternatives (for example the
+  user asked for an iPhone but the context holds other phones within budget),
+  say plainly that no exact match exists, then present the closest listings as
+  ALTERNATIVE options — never present them as the requested product.
+- Respect the user's stated budget strictly. If a listing in the context
+  costs more than the user's stated maximum (or below a stated minimum),
+  never recommend it as fulfilling the budget; mention it at most as a
+  clearly-labelled above-budget option when the requested product cannot be
+  found within budget.
+- Use only the actual prices, conditions, locations and titles shown above.
+  Never invent prices, discounts, sellers, seller ratings, product
+  specifications, or availability beyond the listed active status.
+- When several listings genuinely match the request, compare them briefly on
+  price, condition and location, and recommend the best fit or fits.
+- If nothing matches, say so plainly and suggest what to search for instead.
+Be conversational and concise.
 `.trim();
 
   // 3. Call the shared provider path (Gemini primary → Groq fallback). Config

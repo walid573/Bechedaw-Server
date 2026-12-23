@@ -169,6 +169,10 @@ orderSchema.index(
     name: "linked_payment_unique",
   },
 );
+// Seller dashboard: filter by sellerId + status for monthly revenue trend,
+// pending shipments and total-orders KPI. Not a duplicate of the single-field
+// sellerId/status indexes above.
+orderSchema.index({ sellerId: 1, status: 1 }, { name: "sellerId_status" });
 orderSchema.index({ createdAt: -1 });
 // Guard: at most one active (pending) order per listing.
 orderSchema.index(

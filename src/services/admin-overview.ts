@@ -38,7 +38,7 @@ import { expireStalePendingOrders } from "./order.ts";
 /* Public payload                                                      */
 /* ------------------------------------------------------------------ */
 
-export type AdminListingStatus = "active" | "pending" | "sold" | "rejected";
+export type AdminListingStatus = "active" | "pending" | "sold" | "rejected" | "removed";
 
 export interface AdminOverviewUsers {
   total: number;
@@ -54,6 +54,7 @@ export interface AdminOverviewListings {
   pending: number;
   sold: number;
   rejected: number;
+  removed: number;
 }
 
 export interface AdminOverviewOrders {
@@ -87,16 +88,23 @@ export interface AdminOverviewSellerApplications {
 
 export interface AdminOverviewRevenue {
   /**
-   * Sum of `orders.amount` for orders in confirmed/shipped/delivered state
-   * (cancelled and refunded orders are excluded).
+   * Sum of `orders.amount` for orders in confirmed/shipped/delivered state.
+   * Cancelled and refunded orders are excluded — they did not result in
+   * retained revenue.
    */
   grossOrderAmount: number;
   /**
    * Gross paid amount: sum of `payments.amount` for payments the gateway
    * settled — status `paid` or `refunded`. Pending/failed/expired excluded.
+   * This represents the total money that moved through the gateway.
    */
   grossPaidAmount: number;
-  /** Confirmed full-refund amount (payments with status `refunded`). */
+  /**
+   * Confirmed full-refund amount: sum of `payments.amount` for payments with
+   * status `refunded`. Partial refunds are not supported; `refundAmount` is
+   * a server-derived full-refund copy of `amount`. Legacy refunded payments
+   * without `refundAmount` fall back to the full payment amount.
+   */
   refundedAmount: number;
   /** Net retained amount: `grossPaidAmount - refundedAmount`. */
   netRetainedAmount: number;
@@ -264,7 +272,7 @@ interface SellerApplicationStatsFacets {
 }
 
 const APP_STATUSES = ["pending", "approved", "rejected"] as const;
-const LISTING_STATUSES = ["active", "pending", "sold", "rejected"] as const;
+const LISTING_STATUSES = ["active", "pending", "sold", "rejected", "removed"] as const;
 
 /* ------------------------------------------------------------------ */
 /* Main entry point                                                    */
@@ -289,7 +297,6 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
     paymentStats,
     applicationStats,
     reviewStats,
-    categoryNames,
     recentListings,
     recentOrders,
     recentApplications,
@@ -315,7 +322,7 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
             { $match: { createdAt: { $gte: windowStart } } },
             {
               $group: {
-                _id: { $dateToString: { format: monthFormat, date: "$createdAt" } },
+                _id: { $dateToString: { format: monthFormat, date: "$createdAt", timezone: "UTC" } },
                 count: { $sum: 1 },
               },
             },
@@ -361,7 +368,8 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
                 _id: {
                   $dateToString: {
                     format: monthFormat,
-                    date: { $ifNull: ["$paidAt", "$createdAt"] },
+                    date: { $ifNull: ["$paidAt", "$confirmedAt", "$createdAt"] },
+                    timezone: "UTC",
                   },
                 },
                 orders: { $sum: 1 },
@@ -418,7 +426,7 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
             { $match: { createdAt: { $gte: windowStart } } },
             {
               $group: {
-                _id: { $dateToString: { format: monthFormat, date: "$createdAt" } },
+                _id: { $dateToString: { format: monthFormat, date: "$createdAt", timezone: "UTC" } },
                 count: { $sum: 1 },
               },
             },
@@ -433,27 +441,6 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
           _id: null,
           total: { $sum: 1 },
           averageRating: { $avg: "$rating" },
-        },
-      },
-    ]),
-
-    // Category names are only needed for the category chart; a tiny $lookup on
-    // the categories collection is cheaper than one populate per listing.
-    Listing.aggregate<{ _id: string; name: string }>([
-      { $group: { _id: "$categoryId" } },
-      {
-        $lookup: {
-          from: "categories",
-          localField: "_id",
-          foreignField: "_id",
-          as: "category",
-        },
-      },
-      { $unwind: { path: "$category", preserveNullAndEmptyArrays: true } },
-      {
-        $project: {
-          _id: { $toString: "$_id" },
-          name: { $ifNull: ["$category.name", "Uncategorised"] },
         },
       },
     ]),
@@ -547,11 +534,13 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
       listingsByStatus.active +
       listingsByStatus.pending +
       listingsByStatus.sold +
-      listingsByStatus.rejected,
+      listingsByStatus.rejected +
+      listingsByStatus.removed,
     active: listingsByStatus.active,
     pending: listingsByStatus.pending,
     sold: listingsByStatus.sold,
     rejected: listingsByStatus.rejected,
+    removed: listingsByStatus.removed,
   };
 
   /* ---------------------------------------------------------------- */
@@ -601,6 +590,9 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
   const refundedStatusAmount =
     settledRows.find((row) => row._id === "refunded")?.amount ?? 0;
   const grossPaidAmount = paidOnlyAmount + refundedStatusAmount;
+  // `refunds` facet sums payment.amount for status=refunded (using refundAmount
+  // if present, otherwise full amount as fallback for legacy rows). This is the
+  // confirmed full-refund amount; partial refunds are not supported.
   const refundedAmount = paymentStats[0]?.refunds[0]?.amount ?? refundedStatusAmount;
   const netRetainedAmount = Math.max(0, grossPaidAmount - refundedAmount);
   const settledPaymentAmount = paidOnlyAmount;
@@ -686,7 +678,7 @@ export async function getAdminOverview(): Promise<AdminOverviewPayload> {
   const categoryTotals = listingStats[0]?.topCategories ?? [];
   const topCategories: AdminOverviewCategory[] = categoryTotals.map((row) => ({
     id: row._id,
-    name: categoryNames.find((category) => category._id === row._id)?.name ?? row.name,
+    name: row.name,
     count: row.count,
     percent: toPercent(row.count, listings.total),
   }));

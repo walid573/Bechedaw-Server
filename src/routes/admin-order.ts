@@ -7,6 +7,7 @@ import { validate } from "../shared/middleware/validate.ts";
 import { asyncHandler } from "../shared/middleware/error-handler.ts";
 import { success } from "../shared/http/envelope.ts";
 import { listAdminOrders, ORDER_STATUSES } from "../services/admin-order.ts";
+import { PAYMENT_STATUSES } from "../models/payment.ts";
 
 const router = Router();
 
@@ -23,6 +24,7 @@ router.use(authenticate, authorize("admin"));
 const listOrdersQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
   status: z.enum(ORDER_STATUSES).optional(),
+  paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
   dateRange: z.enum(["all", "7d", "30d", "90d"]).default("all"),
   sort: z.enum(["newest", "oldest"]).default("newest"),
   page: z.coerce.number().int().min(1).default(1),

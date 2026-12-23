@@ -255,6 +255,12 @@ paymentSchema.index(
   },
 );
 paymentSchema.index({ refundStatus: 1, createdAt: -1 }, { name: "refundStatus_createdAt" });
+// Seller revenue aggregation: filter by sellerId + paid status + refund lifecycle
+// (aggregateSellerPaidSales). Not a duplicate of the single-field indexes above.
+paymentSchema.index(
+  { sellerId: 1, status: 1, refundStatus: 1 },
+  { name: "sellerId_status_refundStatus" },
+);
 
 export const Payment = model<PaymentDocument, PaymentModel>(
   "Payment",

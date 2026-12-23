@@ -1,6 +1,11 @@
 import { Types } from "mongoose";
 import { Listing, type ListingDocument } from "../models/listing.ts";
-import { AlreadyDecidedError, NotFoundError } from "../shared/http/errors.ts";
+import { Order } from "../models/order.ts";
+import {
+  AlreadyDecidedError,
+  ConflictError,
+  NotFoundError,
+} from "../shared/http/errors.ts";
 import { createNotification, NotificationType } from "./notifications.ts";
 
 /* ------------------------------------------------------------------ */
@@ -44,6 +49,9 @@ export interface AdminListingDto {
   approvedAt: string | null;
   approvedBy: string | null;
   rejectionReason: string | null;
+  isFeatured: boolean;
+  removedAt: string | null;
+  removalReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -62,6 +70,7 @@ export interface AdminListingsPage {
       active: number;
       rejected: number;
       sold: number;
+      removed: number;
     };
   };
 }
@@ -122,6 +131,9 @@ function toAdminListingDto(doc: PopulatedListingDoc): AdminListingDto {
     approvedAt: toIso(doc.approvedAt),
     approvedBy: doc.approvedBy ? String(doc.approvedBy) : null,
     rejectionReason: doc.rejectionReason ?? null,
+    isFeatured: doc.isFeatured === true,
+    removedAt: toIso(doc.removedAt),
+    removalReason: doc.removalReason ?? null,
     createdAt: toIso(doc.createdAt) ?? new Date(0).toISOString(),
     updatedAt: toIso(doc.updatedAt) ?? new Date(0).toISOString(),
   };
@@ -138,7 +150,7 @@ export async function listAdminListings(options: {
   categoryId?: string;
   sellerId?: string;
   dateRange?: "all" | "7d" | "30d";
-  sort?: "newest" | "oldest";
+  sort?: "newest" | "oldest" | "price_asc" | "price_desc";
   page: number;
   limit: number;
 }): Promise<AdminListingsPage> {
@@ -154,13 +166,20 @@ export async function listAdminListings(options: {
     filter.createdAt = { $gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
   }
 
-  const sortOrder = options.sort === "oldest" ? 1 : -1;
+  const sort: Record<string, 1 | -1> =
+    options.sort === "price_asc"
+      ? { price: 1, createdAt: -1, _id: -1 }
+      : options.sort === "price_desc"
+        ? { price: -1, createdAt: -1, _id: -1 }
+        : options.sort === "oldest"
+          ? { createdAt: 1, _id: 1 }
+          : { createdAt: -1, _id: -1 };
   const skip = (options.page - 1) * options.limit;
 
-  const [total, docs, totalAll, pending, active, rejected, sold] = await Promise.all([
+  const [total, docs, totalAll, pending, active, rejected, sold, removed] = await Promise.all([
     Listing.countDocuments(filter),
     Listing.find(filter)
-      .sort({ createdAt: sortOrder, _id: sortOrder })
+      .sort(sort)
       .skip(skip)
       .limit(options.limit)
       .populate("categoryId", "name slug")
@@ -171,6 +190,7 @@ export async function listAdminListings(options: {
     Listing.countDocuments({ status: "active" }),
     Listing.countDocuments({ status: "rejected" }),
     Listing.countDocuments({ status: "sold" }),
+    Listing.countDocuments({ status: "removed" }),
   ]);
 
   const totalPages = Math.ceil(total / options.limit);
@@ -189,6 +209,7 @@ export async function listAdminListings(options: {
         active,
         rejected,
         sold,
+        removed,
       },
     },
   };
@@ -315,4 +336,114 @@ export async function rejectListing(
   }
 
   return toAdminListingDto(updated as unknown as PopulatedListingDoc);
+}
+
+/** Reload a listing with populated category/seller for the admin DTO. */
+async function loadAdminListing(listingId: string): Promise<PopulatedListingDoc | null> {
+  const doc = await Listing.findById(listingId)
+    .populate("categoryId", "name slug")
+    .populate("sellerId", "name image")
+    .lean();
+  return doc as unknown as PopulatedListingDoc | null;
+}
+
+/**
+ * Feature/unfeature a listing (`isFeatured`). Featuring requires an active
+ * listing; unfeaturing is always safe. Atomic guard keeps concurrent
+ * moderation from featuring a listing that was just sold/removed.
+ */
+export async function setListingFeatured(
+  listingId: string,
+  isFeatured: boolean,
+): Promise<AdminListingDto> {
+  const existing = await Listing.findById(listingId).select("_id status").lean();
+  if (!existing) {
+    throw new NotFoundError("Listing not found");
+  }
+  if (isFeatured && existing.status !== "active") {
+    throw new ConflictError(
+      `Only active listings can be featured (this listing is ${existing.status})`,
+    );
+  }
+
+  const filter = isFeatured
+    ? { _id: listingId, status: "active" as const }
+    : { _id: listingId };
+  const updated = await Listing.findOneAndUpdate(
+    filter,
+    { $set: { isFeatured } },
+    { new: true, runValidators: true },
+  ).lean();
+  if (!updated) {
+    throw new ConflictError("Listing is no longer active and cannot be featured");
+  }
+
+  const doc = await loadAdminListing(listingId);
+  if (!doc) throw new NotFoundError("Listing not found");
+  return toAdminListingDto(doc);
+}
+
+/**
+ * Soft-remove an inappropriate active listing: `active → removed` with a
+ * mandatory moderation reason. The document (and every order/payment/review
+ * referencing it) is retained — removal only ends public visibility, so
+ * historical records are never deleted or orphaned. Blocked while an order
+ * is mid-fulfilment (confirmed/shipped) so in-flight fulfilment is not
+ * stranded; also clears any featured flag.
+ */
+export async function removeListing(
+  listingId: string,
+  adminId: string,
+  reason: string,
+): Promise<AdminListingDto> {
+  const existing = await Listing.findById(listingId).select("_id status sellerId").lean();
+  if (!existing) {
+    throw new NotFoundError("Listing not found");
+  }
+  if (existing.status !== "active") {
+    throw new AlreadyDecidedError(
+      `Listing is already ${existing.status} and cannot be removed`,
+    );
+  }
+
+  const inProgress = await Order.countDocuments({
+    listingId: existing._id,
+    status: { $in: ["confirmed", "shipped"] },
+  });
+  if (inProgress > 0) {
+    throw new ConflictError(
+      "This listing has an order in progress and cannot be removed until the order is delivered or cancelled",
+      { inProgressOrderCount: inProgress },
+    );
+  }
+
+  const updated = await Listing.findOneAndUpdate(
+    { _id: listingId, status: "active" },
+    {
+      $set: {
+        status: "removed",
+        isFeatured: false,
+        removedAt: new Date(),
+        removedBy: new Types.ObjectId(adminId),
+        removalReason: reason,
+      },
+    },
+    { new: true, runValidators: true },
+  ).lean();
+
+  if (!updated) {
+    throw new AlreadyDecidedError("Listing is no longer active and cannot be removed");
+  }
+
+  await createNotification({
+    userId: existing.sellerId,
+    type: NotificationType.LISTING_REMOVED,
+    title: "Listing removed",
+    body: `Your listing “${updated.title}” was removed by an administrator. Reason: ${reason}`,
+    relatedId: updated._id,
+  });
+
+  const doc = await loadAdminListing(listingId);
+  if (!doc) throw new NotFoundError("Listing not found");
+  return toAdminListingDto(doc);
 }

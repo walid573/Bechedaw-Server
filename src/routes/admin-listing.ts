@@ -13,6 +13,8 @@ import {
   listPendingListings,
   approveListing,
   rejectListing,
+  setListingFeatured,
+  removeListing,
 } from "../services/admin-listing.ts";
 
 const router = Router();
@@ -30,12 +32,12 @@ const objectIdString = z
   .refine((val) => Types.ObjectId.isValid(val), "Invalid MongoDB ObjectId");
 
 const listAllQuerySchema = z.object({
-  status: z.enum(["pending", "active", "sold", "rejected"]).optional(),
+  status: z.enum(["pending", "active", "sold", "rejected", "removed"]).optional(),
   search: z.string().trim().max(100).optional(),
   categoryId: objectIdString.optional(),
   sellerId: objectIdString.optional(),
   dateRange: z.enum(["all", "7d", "30d"]).default("all"),
-  sort: z.enum(["newest", "oldest"]).default("newest"),
+  sort: z.enum(["newest", "oldest", "price_asc", "price_desc"]).default("newest"),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(12),
 });
@@ -52,6 +54,21 @@ const approveBodySchema = z.object({}).strict();
 
 // Reject accepts only `reason`; server-managed moderation fields are rejected.
 const rejectBodySchema = z
+  .object({
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
+
+// Feature toggling accepts only the desired flag; the service enforces that
+// only active listings can be featured.
+const featureBodySchema = z
+  .object({
+    isFeatured: z.boolean(),
+  })
+  .strict();
+
+// Removal is a soft moderation outcome and always requires a reason.
+const removeBodySchema = z
   .object({
     reason: z.string().trim().min(3).max(500),
   })
@@ -134,6 +151,44 @@ router.patch(
 
     const listing = await rejectListing(id, reason);
     res.json(success(listing, "Listing rejected successfully"));
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* PATCH /api/v1/admin/listings/:id/feature — feature/unfeature        */
+/* ------------------------------------------------------------------ */
+
+router.patch(
+  "/:id/feature",
+  validate({ params: listingIdParamsSchema, body: featureBodySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.validatedParams as z.infer<typeof listingIdParamsSchema>;
+    const { isFeatured } = req.validatedBody as z.infer<typeof featureBodySchema>;
+
+    const listing = await setListingFeatured(id, isFeatured);
+    res.json(
+      success(
+        listing,
+        isFeatured ? "Listing featured successfully" : "Listing unfeatured successfully",
+      ),
+    );
+  }),
+);
+
+/* ------------------------------------------------------------------ */
+/* PATCH /api/v1/admin/listings/:id/remove — soft-remove active        */
+/* ------------------------------------------------------------------ */
+
+router.patch(
+  "/:id/remove",
+  validate({ params: listingIdParamsSchema, body: removeBodySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const admin = adminUser(req);
+    const { id } = req.validatedParams as z.infer<typeof listingIdParamsSchema>;
+    const { reason } = req.validatedBody as z.infer<typeof removeBodySchema>;
+
+    const listing = await removeListing(id, admin._id, reason);
+    res.json(success(listing, "Listing removed successfully"));
   }),
 );
 

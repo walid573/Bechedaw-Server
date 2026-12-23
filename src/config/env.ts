@@ -64,7 +64,7 @@ const OriginList = z
  * - CLIENT_ORIGINS: Allowed frontend origins (comma-separated)
  * - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET: Optional Google OAuth credentials
  * - STRIPE_SECRET_KEY: Stripe test-mode secret key (sk_test_...; live keys rejected)
- * - STRIPE_WEBHOOK_SECRET: Stripe webhook signing secret (whsec_...)
+ * - STRIPE_WEBHOOK_SECRET: Stripe webhook signing secret (whsec_...) from the test-mode endpoint
  * - STRIPE_SUCCESS_URL: Frontend return URL after Checkout completion
  * - STRIPE_CANCEL_URL: Frontend return URL when buyer cancels Checkout
  */

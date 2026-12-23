@@ -5,6 +5,10 @@ export interface CategoryDocument {
   name: string;
   slug: string;
   description?: string;
+  /** Admin-uploaded category image URL; null/absent on legacy documents. */
+  image?: string | null;
+  /** Inactive categories are hidden from public browsing/new listings. */
+  isActive: boolean;
   parentId?: mongoose.Types.ObjectId | null;
   createdAt: Date;
   updatedAt: Date;
@@ -27,6 +31,16 @@ const categorySchema = new Schema<CategoryDocument, CategoryModel>(
     description: {
       type: String,
       default: undefined,
+    },
+    image: {
+      type: String,
+      default: null,
+    },
+    // Legacy documents may not have this field; treat missing as active in
+    // every read path (`isActive !== false`) rather than migrating rows.
+    isActive: {
+      type: Boolean,
+      default: true,
     },
     parentId: {
       type: Schema.Types.ObjectId,

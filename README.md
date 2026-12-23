@@ -73,6 +73,18 @@ bun install
    - `MONGODB_DB_NAME`: Optional database name override (extracted from URI if not provided)
    - `MONGODB_NAME`: Alternative name for database (for compatibility)
    - `MONGODB_PASSWORD`: Password to substitute into URI placeholder
+   - `STRIPE_SECRET_KEY`: Stripe **test-mode** secret key (`sk_test_...`; live keys are rejected)
+   - `STRIPE_WEBHOOK_SECRET`: Signing secret (`whsec_...`) from the test-mode webhook endpoint
+   - `STRIPE_SUCCESS_URL` / `STRIPE_CANCEL_URL`: Frontend return URLs (`https://<frontend-origin>/checkout/success?session_id={CHECKOUT_SESSION_ID}` / `/checkout/cancel` in production)
+
+### Stripe Test-Mode Deployment Setup
+
+1. In Stripe Dashboard (ensure **Test mode** is enabled) → Developers → Webhooks, add an endpoint:
+   - URL: `https://<backend-origin>/api/v1/webhooks/stripe` (for this project's Vercel backend: `https://bechedaw-server-omega.vercel.app/api/v1/webhooks/stripe`)
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`, `refund.created`, `refund.updated`, `refund.failed`
+2. Use the **test-mode** endpoint's signing secret (`whsec_...`) as `STRIPE_WEBHOOK_SECRET`, and the test secret key (`sk_test_...`) as `STRIPE_SECRET_KEY` in the deployed backend environment.
+3. Set the frontend return URLs on the deployed frontend origin (HTTPS), e.g. `STRIPE_SUCCESS_URL=https://bechedaw-client-five.vercel.app/checkout/success?session_id={CHECKOUT_SESSION_ID}` and `STRIPE_CANCEL_URL=https://bechedaw-client-five.vercel.app/checkout/cancel`. If omitted, the backend falls back to `CLIENT_ORIGINS[0]` with the same paths.
+4. Deploy the backend and verify a test checkout (Stripe test card `4242 4242 4242 4242`) plus webhook delivery (`200` in Dashboard → Webhooks → endpoint). Live-mode keys are intentionally rejected.
 
 ### MongoDB Setup
 

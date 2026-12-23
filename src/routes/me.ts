@@ -25,6 +25,9 @@ interface MeProfileDoc {
   currency?: "BDT" | "USD";
   role?: string;
   sellerStatus?: string;
+  isSellerSuspended?: boolean;
+  sellerSuspendedAt?: Date | string | null;
+  sellerSuspensionReason?: string | null;
   createdAt?: Date | string;
 }
 
@@ -41,6 +44,12 @@ function formatMeDto(doc: MeProfileDoc) {
     currency: doc.currency ?? "BDT",
     role: doc.role ?? "user",
     sellerStatus: doc.sellerStatus ?? "none",
+    // Own-account seller suspension state (never writable via PATCH /me).
+    isSellerSuspended: doc.isSellerSuspended === true,
+    sellerSuspendedAt: doc.sellerSuspendedAt
+      ? new Date(doc.sellerSuspendedAt).toISOString()
+      : null,
+    sellerSuspensionReason: doc.sellerSuspensionReason ?? null,
     createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : null,
   };
 }
@@ -100,7 +109,7 @@ router.get(
     const user = req.user as AuthUser;
     const doc = await UserProfile.findById(user._id)
       .select(
-        "name email image phone city bio language currency role sellerStatus createdAt",
+        "name email image phone city bio language currency role sellerStatus isSellerSuspended sellerSuspendedAt sellerSuspensionReason createdAt",
       )
       .lean<MeProfileDoc | null>();
 
@@ -142,7 +151,7 @@ router.patch(
       { returnDocument: "after", runValidators: true },
     )
       .select(
-        "name email image phone city bio language currency role sellerStatus createdAt",
+        "name email image phone city bio language currency role sellerStatus isSellerSuspended sellerSuspendedAt sellerSuspensionReason createdAt",
       )
       .lean<MeProfileDoc | null>();
 

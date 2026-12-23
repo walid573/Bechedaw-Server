@@ -38,6 +38,8 @@ export function requireApprovedSeller(
     let reason = "";
     if (user.role !== "seller") {
       reason = `User role is '${user.role}', not 'seller'`;
+    } else if (user.isSellerSuspended === true) {
+      reason = "Seller account is suspended";
     } else {
       reason = `Seller status is '${user.sellerStatus}', not 'approved'`;
     }

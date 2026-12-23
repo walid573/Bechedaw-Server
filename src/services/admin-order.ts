@@ -199,6 +199,7 @@ function toPaymentSummary(payment: LeanPayment | undefined): AdminOrderPaymentDt
 export async function listAdminOrders(options: {
   search?: string;
   status?: OrderStatus;
+  paymentStatus?: PaymentStatus;
   dateRange?: "all" | "7d" | "30d" | "90d";
   sort?: "newest" | "oldest";
   page: number;
@@ -209,6 +210,21 @@ export async function listAdminOrders(options: {
   // Counts share the search/date criteria but deliberately omit `status`.
   const countsFilter: Record<string, unknown> = {};
   if (options.status) filter.status = options.status;
+
+  // Payment status lives on the payments collection; resolve matching
+  // payment ids first, then filter orders by their linked payment. Both the
+  // page filter and the status-dot counts respect it (an order without a
+  // linked payment of that status simply does not match).
+  if (options.paymentStatus) {
+    const matchingPayments = await Payment.find({ status: options.paymentStatus })
+      .select("_id")
+      .lean<Array<{ _id: Types.ObjectId }>>();
+    const paymentFilter = {
+      paymentId: { $in: matchingPayments.map((payment) => payment._id) },
+    };
+    filter.paymentId = paymentFilter.paymentId;
+    countsFilter.paymentId = paymentFilter.paymentId;
+  }
 
   if (options.dateRange === "7d" || options.dateRange === "30d" || options.dateRange === "90d") {
     const days = options.dateRange === "7d" ? 7 : options.dateRange === "30d" ? 30 : 90;

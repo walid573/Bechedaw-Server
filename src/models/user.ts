@@ -40,6 +40,15 @@ const userSchema = new Schema(
     role: { type: String, enum: USER_ROLES, default: "user", index: true },
     sellerStatus: { type: String, enum: SELLER_STATUSES, default: "none", index: true },
     isBanned: { type: Boolean, default: false },
+    /**
+     * Seller-only suspension, distinct from an account ban: a suspended
+     * seller keeps buyer access but `requireApprovedSeller` rejects every
+     * seller operation. Legacy documents read as not suspended.
+     */
+    isSellerSuspended: { type: Boolean, default: false },
+    sellerSuspendedAt: { type: Date, default: null },
+    sellerSuspendedBy: { type: Schema.Types.ObjectId, ref: "UserProfile", default: null },
+    sellerSuspensionReason: { type: String, default: null, maxlength: 500 },
     wishlist: { type: [{ type: Schema.Types.ObjectId, ref: "Listing" }], default: [] },
     notifications: { type: [notificationSchema], default: [] },
   },
@@ -64,6 +73,10 @@ export interface MarketplaceUser {
   role: UserRole;
   sellerStatus: SellerStatus;
   isBanned: boolean;
+  isSellerSuspended: boolean;
+  sellerSuspendedAt: Date | null;
+  sellerSuspendedBy: mongoose.Types.ObjectId | null;
+  sellerSuspensionReason: string | null;
   wishlist: mongoose.Types.ObjectId[];
   notifications: Array<{
     type: string;

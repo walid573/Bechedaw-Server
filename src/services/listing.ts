@@ -36,6 +36,10 @@ export async function createListing(
     approvedAt: null,
     approvedBy: null,
     rejectionReason: null,
+    isFeatured: false,
+    removedAt: null,
+    removedBy: null,
+    removalReason: null,
   });
   await listing.save();
   return listing.toObject() as unknown as Record<string, unknown>;

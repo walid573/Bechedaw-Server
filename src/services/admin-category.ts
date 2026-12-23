@@ -25,6 +25,8 @@ export interface AdminCategoryDto {
   name: string;
   slug: string;
   description: string | null;
+  image: string | null;
+  isActive: boolean;
   /** Listings referencing this category (any status). */
   listingCount: number;
   /** Direct child categories referencing this category via `parentId`. */
@@ -39,6 +41,8 @@ export interface AdminCategoryCounts {
   deletable: number;
   /** Categories referenced by at least one listing or child category. */
   inUse: number;
+  active: number;
+  inactive: number;
 }
 
 export interface AdminCategoriesPage {
@@ -57,12 +61,16 @@ export interface CreateAdminCategoryInput {
   name: string;
   description?: string;
   slug?: string;
+  image?: string | null;
+  isActive?: boolean;
 }
 
 export interface UpdateAdminCategoryInput {
   name?: string;
   description?: string;
   slug?: string;
+  image?: string | null;
+  isActive?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -118,6 +126,9 @@ function toDto(
     name: doc.name,
     slug: doc.slug,
     description: doc.description ?? null,
+    image: doc.image ?? null,
+    // Legacy documents without the field are active.
+    isActive: doc.isActive !== false,
     listingCount,
     childCategoryCount,
     createdAt: toIso(doc.createdAt),
@@ -197,7 +208,7 @@ export async function listAdminCategories(options: {
         { $match: { parentId: { $type: "objectId" } } },
         { $group: { _id: "$parentId", count: { $sum: 1 } } },
       ]),
-      Category.find({}).select("_id").lean<Array<{ _id: Types.ObjectId }>>(),
+      Category.find({}).select("_id isActive").lean<Array<{ _id: Types.ObjectId; isActive?: boolean }>>(),
     ]);
 
   const listingCountByCategory = new Map(
@@ -208,6 +219,7 @@ export async function listAdminCategories(options: {
   );
 
   const totalAll = allCategories.length;
+  const activeCount = allCategories.filter((category) => category.isActive !== false).length;
   const inUseIds = new Set<string>();
   for (const category of allCategories) {
     const id = String(category._id);
@@ -237,6 +249,8 @@ export async function listAdminCategories(options: {
         total: total,
         deletable: Math.max(0, totalAll - inUseIds.size),
         inUse: inUseIds.size,
+        active: activeCount,
+        inactive: Math.max(0, totalAll - activeCount),
       },
     },
   };
@@ -265,6 +279,8 @@ export async function createAdminCategory(
       name,
       slug,
       ...(input.description !== undefined ? { description: input.description.trim() } : {}),
+      ...(input.image !== undefined ? { image: input.image } : {}),
+      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
     });
     return toDto(created, 0, 0);
   } catch (error) {
@@ -300,6 +316,8 @@ export async function updateAdminCategory(
   if (name !== undefined) existing.name = name;
   if (slug !== undefined) existing.slug = slug;
   if (input.description !== undefined) existing.description = input.description.trim();
+  if (input.image !== undefined) existing.image = input.image;
+  if (input.isActive !== undefined) existing.isActive = input.isActive;
 
   try {
     const updated = await existing.save();

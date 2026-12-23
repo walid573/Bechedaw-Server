@@ -18,6 +18,9 @@ export const CLOUDINARY_LISTING_FOLDER = "bechedaw/listings";
 /** Dedicated Cloudinary folder for marketplace user avatars. */
 export const CLOUDINARY_AVATAR_FOLDER = "bechedaw/avatars";
 
+/** Dedicated Cloudinary folder for admin category images. */
+export const CLOUDINARY_CATEGORY_FOLDER = "bechedaw/categories";
+
 /**
  * Pure check: true when all three Cloudinary credentials are present.
  * Exported separately for testing without module-cache interference.
@@ -145,4 +148,14 @@ export async function uploadAvatarImage(
   base64DataUrl: string
 ): Promise<{ secure_url: string; public_id: string }> {
   return uploadImageToFolder(base64DataUrl, CLOUDINARY_AVATAR_FOLDER);
+}
+
+/**
+ * Uploads an admin category image to the dedicated categories folder.
+ * Same validation/config contract as the listing/avatar uploads.
+ */
+export async function uploadCategoryImage(
+  base64DataUrl: string
+): Promise<{ secure_url: string; public_id: string }> {
+  return uploadImageToFolder(base64DataUrl, CLOUDINARY_CATEGORY_FOLDER);
 }

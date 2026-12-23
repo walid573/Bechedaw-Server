@@ -12,6 +12,8 @@ import { USER_ROLES, SELLER_STATUSES } from "../models/user.ts";
 import {
   getAdminUserById,
   listAdminUsers,
+  listAdminUserOrders,
+  setAdminSellerSuspension,
   setAdminUserBanStatus,
   updateAdminUserRole,
 } from "../services/admin-user.ts";
@@ -49,6 +51,18 @@ const banBodySchema = z
 const roleBodySchema = z
   .object({
     role: z.enum(USER_ROLES),
+    reason: z.string().trim().min(3).max(500).optional(),
+  })
+  .strict();
+
+const userOrdersQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(10),
+});
+
+const sellerSuspensionBodySchema = z
+  .object({
+    isSuspended: z.boolean(),
     reason: z.string().trim().min(3).max(500).optional(),
   })
   .strict();
@@ -95,6 +109,46 @@ router.patch(
       success(
         user,
         isBanned ? "User account banned successfully" : "User account unbanned successfully",
+      ),
+    );
+  }),
+);
+
+router.get(
+  "/:id/orders",
+  validate({ params: userIdParamsSchema, query: userOrdersQuerySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { id } = req.validatedParams as z.infer<typeof userIdParamsSchema>;
+    const query = req.validatedQuery as z.infer<typeof userOrdersQuerySchema>;
+    const { data, meta } = await listAdminUserOrders(id, {
+      page: query.page,
+      limit: query.limit,
+    });
+    res.json(success(data, "User orders loaded", { ...meta }));
+  }),
+);
+
+router.patch(
+  "/:id/seller-suspension",
+  validate({ params: userIdParamsSchema, body: sellerSuspensionBodySchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const admin = adminUser(req);
+    const { id } = req.validatedParams as z.infer<typeof userIdParamsSchema>;
+    const { isSuspended, reason } = req.validatedBody as z.infer<
+      typeof sellerSuspensionBodySchema
+    >;
+
+    const user = await setAdminSellerSuspension({
+      targetUserId: id,
+      adminUserId: admin._id,
+      isSuspended,
+      reason,
+    });
+
+    res.json(
+      success(
+        user,
+        isSuspended ? "Seller suspended successfully" : "Seller restored successfully",
       ),
     );
   }),

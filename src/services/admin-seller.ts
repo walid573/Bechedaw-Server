@@ -23,6 +23,11 @@ import {
   type MarketplaceUser,
   type SellerStatus,
 } from "../models/user.ts";
+import { Listing, type ListingDocument } from "../models/listing.ts";
+import { Order } from "../models/order.ts";
+import { Payment } from "../models/payment.ts";
+import { NotFoundError } from "../shared/http/errors.ts";
+import { aggregateSellerPaidSales } from "./seller.ts";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -36,6 +41,9 @@ export interface AdminSellerDto {
   role: MarketplaceUser["role"];
   sellerStatus: SellerStatus;
   isBanned: boolean;
+  isSellerSuspended: boolean;
+  sellerSuspendedAt: string | null;
+  sellerSuspensionReason: string | null;
   createdAt: string;
   /** Listings owned by this account (any status), computed by aggregation. */
   listingCount: number;
@@ -57,6 +65,7 @@ export interface AdminSellerCounts {
   pending: number;
   rejected: number;
   banned: number;
+  suspended: number;
 }
 
 export interface AdminSellersPage {
@@ -93,6 +102,9 @@ interface JoinedSellerRow {
   role: MarketplaceUser["role"];
   sellerStatus: SellerStatus;
   isBanned: boolean;
+  isSellerSuspended?: boolean;
+  sellerSuspendedAt?: Date | null;
+  sellerSuspensionReason?: string | null;
   createdAt: Date;
   listingStats: Array<{ count: number }>;
   applications: Array<{
@@ -124,6 +136,9 @@ function toDto(row: JoinedSellerRow): AdminSellerDto {
     role: row.role,
     sellerStatus: row.sellerStatus,
     isBanned: Boolean(row.isBanned),
+    isSellerSuspended: Boolean(row.isSellerSuspended),
+    sellerSuspendedAt: toIso(row.sellerSuspendedAt),
+    sellerSuspensionReason: row.sellerSuspensionReason ?? null,
     createdAt: toIso(row.createdAt) ?? new Date(0).toISOString(),
     listingCount: firstOrNull(row.listingStats)?.count ?? 0,
     application: application
@@ -193,6 +208,7 @@ export async function listAdminSellers(options: {
     total: Array<{ count: number }>;
     byStatus: Array<{ _id: string; count: number }>;
     banned: Array<{ count: number }>;
+    suspended: Array<{ count: number }>;
   }
 
   const [facetResult] = await UserProfile.aggregate<SellerFacets>([
@@ -230,6 +246,16 @@ export async function listAdminSellers(options: {
           { $match: { isBanned: true } },
           { $count: "count" },
         ],
+        suspended: [
+          {
+            $match: {
+              role: "seller",
+              sellerStatus: "approved",
+              isSellerSuspended: true,
+            },
+          },
+          { $count: "count" },
+        ],
       },
     },
   ]);
@@ -248,6 +274,7 @@ export async function listAdminSellers(options: {
     pending: statusCounts.get("pending") ?? 0,
     rejected: statusCounts.get("rejected") ?? 0,
     banned: facetResult?.banned[0]?.count ?? 0,
+    suspended: facetResult?.suspended[0]?.count ?? 0,
   };
 
   return {
@@ -259,6 +286,191 @@ export async function listAdminSellers(options: {
       totalPages,
       hasNext: options.page < totalPages,
       counts,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin seller detail                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface AdminSellerDetailListingDto {
+  id: string;
+  title: string;
+  price: number;
+  status: ListingDocument["status"];
+  isFeatured: boolean;
+  views: number;
+  image: string | null;
+  createdAt: string;
+}
+
+export interface AdminSellerRecentSaleDto {
+  orderId: string;
+  orderNumber: string;
+  listingTitle: string;
+  buyerName: string | null;
+  amount: number;
+  currency: string;
+  paidAt: string | null;
+}
+
+export interface AdminSellerDetail {
+  seller: AdminSellerDto;
+  listingsByStatus: Record<string, number>;
+  totalOrdersReceived: number;
+  /** Lifetime successfully-paid sales (same definition as seller KPIs). */
+  lifetimePaidRevenue: number;
+  recentSales: AdminSellerRecentSaleDto[];
+  listings: {
+    items: AdminSellerDetailListingDto[];
+    meta: { page: number; limit: number; total: number; totalPages: number; hasNext: boolean };
+  };
+}
+
+/**
+ * Full admin inspection of one seller account: profile/application summary,
+ * listing status breakdown, paginated listings, order/revenue totals and
+ * the most recent paid sales. All figures are aggregated server-side.
+ * The seller summary reuses the list pipeline via a one-row lookup so the
+ * DTO shape never drifts between list and detail.
+ */
+export async function getAdminSellerDetail(
+  sellerId: string,
+  options: { page: number; limit: number },
+): Promise<AdminSellerDetail> {
+  const id = new Types.ObjectId(sellerId);
+  const exists = await UserProfile.findById(id).select("_id").lean();
+  if (!exists) throw new NotFoundError("Seller");
+
+  const skip = (options.page - 1) * options.limit;
+
+  const [sellerRow, listingTotal, listingDocs, statusGroups, ordersReceived, paidSales, recentPayments] =
+    await Promise.all([
+      UserProfile.aggregate<JoinedSellerRow>([
+        { $match: { _id: id } },
+        {
+          $lookup: {
+            from: "listings",
+            let: { sellerId: "$_id" },
+            pipeline: [
+              { $match: { $expr: { $eq: ["$sellerId", "$$sellerId"] } } },
+              { $count: "count" },
+            ],
+            as: "listingStats",
+          },
+        },
+        {
+          $lookup: {
+            from: "sellerApplications",
+            localField: "_id",
+            foreignField: "userId",
+            as: "applications",
+          },
+        },
+      ]).then((rows) => rows[0] ?? null),
+      Listing.countDocuments({ sellerId: id }),
+      Listing.find({ sellerId: id })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(options.limit)
+        .lean<ListingDocument[]>(),
+      Listing.aggregate<{ _id: string; count: number }>([
+        { $match: { sellerId: id } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+      ]),
+      Order.countDocuments({ sellerId: id, status: { $nin: ["cancelled", "refunded"] } }),
+      aggregateSellerPaidSales(id),
+      Payment.find({
+        sellerId: id,
+        status: "paid",
+        refundStatus: { $nin: ["processing", "succeeded"] },
+      })
+        .sort({ paidAt: -1, createdAt: -1 })
+        .limit(5)
+        .select("orderId amount currency paidAt buyerId")
+        .lean<
+          Array<{
+            orderId: Types.ObjectId;
+            amount: number;
+            currency: string;
+            paidAt: Date | null;
+            buyerId: Types.ObjectId;
+          }>
+        >(),
+    ]);
+
+  if (!sellerRow) throw new NotFoundError("Seller");
+
+  const uniqueIds = (ids: Types.ObjectId[]): Types.ObjectId[] =>
+    Array.from(new Map(ids.map((value) => [String(value), value])).values());
+
+  const saleOrderIds = uniqueIds(recentPayments.map((p) => p.orderId));
+  const saleBuyerIds = uniqueIds(recentPayments.map((p) => p.buyerId));
+  const [saleOrders, saleBuyers] = await Promise.all([
+    saleOrderIds.length > 0
+      ? Order.find({ _id: { $in: saleOrderIds } })
+          .select("_id orderNumber listingId")
+          .lean<Array<{ _id: Types.ObjectId; orderNumber: string; listingId: Types.ObjectId }>>()
+      : Promise.resolve([]),
+    saleBuyerIds.length > 0
+      ? UserProfile.find({ _id: { $in: saleBuyerIds } })
+          .select("_id name")
+          .lean<Array<{ _id: Types.ObjectId; name: string }>>()
+      : Promise.resolve([]),
+  ]);
+  const orderById = new Map(saleOrders.map((o) => [String(o._id), o]));
+  const saleListingIds = uniqueIds(saleOrders.map((o) => o.listingId));
+  const saleListings = saleListingIds.length > 0
+    ? await Listing.find({ _id: { $in: saleListingIds } })
+        .select("_id title")
+        .lean<Array<{ _id: Types.ObjectId; title: string }>>()
+    : [];
+  const listingTitleById = new Map(saleListings.map((l) => [String(l._id), l.title]));
+  const buyerNameById = new Map(saleBuyers.map((b) => [String(b._id), b.name]));
+
+  const listingsByStatus: Record<string, number> = {};
+  for (const group of statusGroups) listingsByStatus[group._id] = group.count;
+
+  const totalPages = Math.ceil(listingTotal / options.limit);
+
+  return {
+    seller: toDto(sellerRow),
+    listingsByStatus,
+    totalOrdersReceived: ordersReceived,
+    lifetimePaidRevenue: paidSales.revenue,
+    recentSales: recentPayments.map((payment) => {
+      const order = orderById.get(String(payment.orderId));
+      return {
+        orderId: String(payment.orderId),
+        orderNumber: order?.orderNumber ?? "—",
+        listingTitle: order
+          ? (listingTitleById.get(String(order.listingId)) ?? "Listing unavailable")
+          : "Listing unavailable",
+        buyerName: buyerNameById.get(String(payment.buyerId)) ?? null,
+        amount: payment.amount,
+        currency: payment.currency,
+        paidAt: payment.paidAt ? payment.paidAt.toISOString() : null,
+      };
+    }),
+    listings: {
+      items: listingDocs.map((listing) => ({
+        id: String(listing._id),
+        title: listing.title,
+        price: listing.price,
+        status: listing.status,
+        isFeatured: listing.isFeatured === true,
+        views: listing.views ?? 0,
+        image: listing.images?.[0] ?? null,
+        createdAt: toIso(listing.createdAt) ?? new Date(0).toISOString(),
+      })),
+      meta: {
+        page: options.page,
+        limit: options.limit,
+        total: listingTotal,
+        totalPages,
+        hasNext: options.page < totalPages,
+      },
     },
   };
 }

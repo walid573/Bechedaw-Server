@@ -37,13 +37,18 @@ const listQuerySchema = z.object({
 
 const categoryIdParamsSchema = z.object({ id: objectIdString });
 
-// Strict: unknown fields (image, isActive, listingCount, parentId, _id) are
-// rejected with 400 - the data model has no such writable admin fields.
+// Strict: unknown fields (listingCount, parentId, _id) are rejected with 400.
+// `image` is an uploaded Cloudinary URL (null clears it); `isActive` toggles
+// public visibility without touching referenced listings.
+const categoryImageSchema = z.string().trim().url().max(2048).nullable();
+
 const createBodySchema = z
   .object({
     name: z.string().trim().min(3, "Name must be at least 3 characters").max(60),
     description: z.string().trim().max(500).optional(),
     slug: z.string().trim().max(80).optional(),
+    image: categoryImageSchema.optional(),
+    isActive: z.boolean().optional(),
   })
   .strict();
 
@@ -52,6 +57,8 @@ const updateBodySchema = z
     name: z.string().trim().min(3, "Name must be at least 3 characters").max(60).optional(),
     description: z.string().trim().max(500).optional(),
     slug: z.string().trim().max(80).optional(),
+    image: categoryImageSchema.optional(),
+    isActive: z.boolean().optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {
@@ -90,6 +97,8 @@ router.post(
       name: body.name,
       ...(body.description !== undefined ? { description: body.description } : {}),
       ...(body.slug !== undefined ? { slug: body.slug } : {}),
+      ...(body.image !== undefined ? { image: body.image } : {}),
+      ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
     });
     res.status(201).json(success(category, "Category created successfully"));
   }),

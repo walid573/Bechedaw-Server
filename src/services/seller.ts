@@ -69,10 +69,24 @@ export interface SellerProfileUpdateInput {
 }
 
 export interface SellerKpiPayload {
-  id: "total" | "active" | "pending" | "sold";
+  id:
+    | "total"
+    | "active"
+    | "pending"
+    | "sold"
+    | "ordersReceived"
+    | "salesRevenue"
+    | "pendingShipments";
   label: string;
   value: number;
-  icon: "listings" | "active" | "pending" | "sold";
+  icon:
+    | "listings"
+    | "active"
+    | "pending"
+    | "sold"
+    | "orders"
+    | "revenue"
+    | "shipments";
 }
 
 export interface SellerDashboardPayload {
@@ -115,6 +129,8 @@ export interface SellerListingPayload {
   image: string;
   imageAlt: string;
   location: string | null;
+  /** Server-recorded public detail-page views (0 on legacy documents). */
+  views: number;
   createdAt: string;
   rejectionReason: string | null;
 }
@@ -310,6 +326,46 @@ function buildMonthBuckets(now: Date): Array<{ key: string; label: string }> {
 }
 
 /**
+ * Lifetime successfully-paid sales for a seller, computed from `payments`.
+ *
+ * Only payments still in `paid` status count: pending/failed/expired never
+ * settled, and a confirmed full refund moves the payment to `refunded`
+ * (excluded here, as are in-flight `processing`/`succeeded` refunds).
+ * Grouping by `orderId` first guarantees one contribution per order even
+ * if legacy duplicates exist (the partial unique index already enforces
+ * one paid payment per order for new data).
+ */
+export async function aggregateSellerPaidSales(
+  sellerId: Types.ObjectId,
+): Promise<{ revenue: number; paidOrderCount: number }> {
+  const [row] = await Payment.aggregate<{
+    _id: null;
+    revenue: number;
+    paidOrderCount: number;
+  }>([
+    {
+      $match: {
+        sellerId,
+        status: "paid",
+        refundStatus: { $nin: ["processing", "succeeded"] },
+      },
+    },
+    { $group: { _id: "$orderId", amount: { $sum: "$amount" } } },
+    {
+      $group: {
+        _id: null,
+        revenue: { $sum: "$amount" },
+        paidOrderCount: { $sum: 1 },
+      },
+    },
+  ]);
+  return {
+    revenue: row?.revenue ?? 0,
+    paidOrderCount: row?.paidOrderCount ?? 0,
+  };
+}
+
+/**
  * Seller dashboard summary for `GET /sellers/me/dashboard`.
  * KPIs, revenue chart, recent orders and recent listings are all computed
  * from the `listings` and `orders` collections.
@@ -334,6 +390,9 @@ export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboar
     activeListings,
     pendingListings,
     soldListings,
+    totalOrdersReceived,
+    paidSales,
+    pendingShipments,
     recentOrderDocs,
     recentListingDocs,
     revenueRows,
@@ -343,16 +402,43 @@ export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboar
     Listing.countDocuments({ sellerId, status: "active" }),
     Listing.countDocuments({ sellerId, status: "pending" }),
     Listing.countDocuments({ sellerId, status: "sold" }),
+    // Orders received excludes buyer-cancelled/expired and refunded orders,
+    // which never became retained sales; pending, in-flight, delivered count.
+    Order.countDocuments({ sellerId, status: { $nin: ["cancelled", "refunded"] } }),
+    aggregateSellerPaidSales(sellerId),
+    // Paid orders awaiting shipment = seller-confirmed orders (confirmation
+    // requires a paid payment) whose linked payment is still `paid`.
+    Order.aggregate<{ _id: null; count: number }>([
+      { $match: { sellerId, status: "confirmed" } },
+      {
+        $lookup: {
+          from: "payments",
+          localField: "paymentId",
+          foreignField: "_id",
+          as: "linkedPayment",
+        },
+      },
+      {
+        $match: {
+          linkedPayment: {
+            $elemMatch: { status: "paid", refundStatus: { $nin: ["processing", "succeeded"] } },
+          },
+        },
+      },
+      { $group: { _id: null, count: { $sum: 1 } } },
+    ])
+      .then((rows) => rows[0]?.count ?? 0)
+      .catch(() => 0),
     Order.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
     Listing.find({ sellerId }).sort({ createdAt: -1 }).limit(3).lean(),
     Order.aggregate<{ _id: string; revenue: number }>([
       { $match: { sellerId, status: { $in: ["confirmed", "shipped", "delivered"] } } },
-      { $addFields: { revenueAt: { $ifNull: ["$paidAt", "$createdAt"] } } },
+      { $addFields: { revenueAt: { $ifNull: ["$paidAt", "$confirmedAt", "$createdAt"] } } },
       { $match: { revenueAt: { $gte: windowStart } } },
       {
         $group: {
           _id: {
-            $dateToString: { format: "%Y-%m", date: "$revenueAt" },
+            $dateToString: { format: "%Y-%m", date: "$revenueAt", timezone: "UTC" },
           },
           revenue: { $sum: "$amount" },
         },
@@ -401,6 +487,24 @@ export async function getSellerDashboard(user: AuthUser): Promise<SellerDashboar
       { id: "active", label: "Active", value: activeListings, icon: "active" },
       { id: "pending", label: "Pending", value: pendingListings, icon: "pending" },
       { id: "sold", label: "Sold", value: soldListings, icon: "sold" },
+      {
+        id: "ordersReceived",
+        label: "Total Orders Received",
+        value: totalOrdersReceived,
+        icon: "orders",
+      },
+      {
+        id: "salesRevenue",
+        label: "Total Sales Revenue",
+        value: paidSales.revenue,
+        icon: "revenue",
+      },
+      {
+        id: "pendingShipments",
+        label: "Pending Shipments",
+        value: pendingShipments,
+        icon: "shipments",
+      },
     ],
     salesOverview: {
       currency: "BDT",
@@ -459,6 +563,7 @@ export async function getSellerListings(
     image: primaryImage(listing.images),
     imageAlt: listing.title,
     location: listing.location ?? null,
+    views: listing.views ?? 0,
     createdAt:
       listing.createdAt instanceof Date
         ? listing.createdAt.toISOString()

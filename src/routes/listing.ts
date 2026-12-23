@@ -68,6 +68,12 @@ const listQuerySchema = z
       z.array(z.enum(conditions)).optional(),
     ),
     location: z.string().min(1).optional(),
+    // `featured=true` restricts the public list to admin-featured active
+    // listings (homepage Featured section). Status is always forced active.
+    featured: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .optional(),
     sort: z
       .enum([
         "newest",
@@ -96,7 +102,8 @@ const createListingSchema = z
   .object({
     title: z.string().trim().min(3).max(100),
     description: z.string().trim().min(10).max(2000),
-    price: z.number().int().min(0),
+    // Minimum 1 matches the client form rule: a listing cannot be free.
+    price: z.number().int().min(1),
     categoryId: objectIdString,
     condition: z.enum(conditions),
     images: z.array(z.string().url()).max(10).optional(),
@@ -111,7 +118,8 @@ const updateListingSchema = z
   .object({
     title: z.string().trim().min(3).max(100).optional(),
     description: z.string().trim().min(10).max(2000).optional(),
-    price: z.number().int().min(0).optional(),
+    // Same floor as creation so edits cannot set a zero price either.
+    price: z.number().int().min(1).optional(),
     categoryId: objectIdString.optional(),
     condition: z.enum(conditions).optional(),
     images: z.array(z.string().url()).max(10).optional(),
@@ -218,6 +226,50 @@ async function listingViewerKey(req: Request): Promise<string> {
  * A listing that has been referenced by an order, payment, or review must not
  * be hard-deleted (historical records are retained per doc 03 §5).
  */
+/**
+ * Orders that are mid-fulfilment for this listing. While any exist, the
+ * seller must not change critical listing content (title, description,
+ * price, images) out from under the buyer — the order keeps its amount
+ * snapshot, but the listing the buyer purchased must stay recognisable.
+ */
+async function hasInProgressOrders(listingId: unknown): Promise<boolean> {
+  const db = mongoose.connection.db;
+  if (!db) return false;
+  const count = await db
+    .collection("orders")
+    .countDocuments({ listingId, status: { $in: ["confirmed", "shipped"] } });
+  return count > 0;
+}
+
+const CRITICAL_EDIT_FIELDS = ["title", "description", "price", "images"] as const;
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+/** True when the update actually changes a critical field (not a same-value resend). */
+function changesCriticalFields(
+  listing: { title: string; description: string; price: number; images: string[] },
+  updates: Partial<Record<(typeof CRITICAL_EDIT_FIELDS)[number], unknown>>,
+): boolean {
+  if (updates.title !== undefined && String(updates.title).trim() !== listing.title) return true;
+  if (
+    updates.description !== undefined &&
+    String(updates.description).trim() !== listing.description
+  ) {
+    return true;
+  }
+  if (updates.price !== undefined && Number(updates.price) !== listing.price) return true;
+  if (
+    updates.images !== undefined &&
+    (!Array.isArray(updates.images) ||
+      !sameStringArray(updates.images as string[], listing.images ?? []))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function hasProtectedDependencies(listingId: unknown): Promise<boolean> {
   const db = mongoose.connection.db;
   if (!db) return false;
@@ -239,10 +291,11 @@ router.get(
   "/",
   validate({ query: listQuerySchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    const { page, limit, category, minPrice, maxPrice, condition, location, sort, q } =
+    const { page, limit, category, minPrice, maxPrice, condition, location, featured, sort, q } =
       req.validatedQuery as z.infer<typeof listQuerySchema>;
 
     const filter: Record<string, unknown> = { status: "active" };
+    if (featured === true) filter.isFeatured = true;
 
     if (category && category.length > 0) {
       const categoryDocs = await Category.find({ slug: { $in: category } })
@@ -321,10 +374,13 @@ router.get(
     const listing = await getActiveListingById(id);
 
     if (listing) {
+      // Lets the owner edit form lock critical fields while an order is
+      // mid-fulfilment. Boolean only — no order details are exposed.
+      const inProgress = await hasInProgressOrders(listing._id);
       res.json({
         success: true,
         message: "OK",
-        data: toSafeListing(listing as object),
+        data: { ...toSafeListing(listing as object), hasInProgressOrders: inProgress },
       });
       return;
     }
@@ -344,10 +400,11 @@ router.get(
       throw new NotFoundError("Listing not found");
     }
 
+    const inProgress = await hasInProgressOrders(nonActive._id);
     res.json({
       success: true,
       message: "OK",
-      data: toSafeListing(nonActive as object),
+      data: { ...toSafeListing(nonActive as object), hasInProgressOrders: inProgress },
     });
   }),
 );
@@ -392,9 +449,12 @@ router.post(
     const sellerId = authUser(req)._id;
     const body = req.validatedBody as z.infer<typeof createListingSchema>;
 
-    const category = await Category.findById(body.categoryId).select("_id").lean();
+    const category = await Category.findById(body.categoryId).select("_id isActive").lean();
     if (!category) {
       throw new NotFoundError("Category not found");
+    }
+    if (category.isActive === false) {
+      throw new ValidationError("This category is not available for new listings");
     }
 
     const listing = await createListing({
@@ -439,14 +499,37 @@ router.patch(
       throw new ForbiddenError("You do not own this listing");
     }
 
+    // Removed listings are final moderation outcomes and cannot be edited
+    // back into the catalogue (unlike rejected listings, which resubmit).
+    if (listing.status === "removed") {
+      throw new ConflictError("This listing was removed by an administrator and cannot be edited");
+    }
+
     const { categoryId, ...updates } = body;
 
     if (categoryId) {
-      const category = await Category.findById(categoryId).select("_id").lean();
+      const category = await Category.findById(categoryId).select("_id isActive").lean();
       if (!category) {
         throw new NotFoundError("Category not found");
       }
+      if (category.isActive === false) {
+        throw new ValidationError("This category is not available for new listings");
+      }
       listing.categoryId = new Types.ObjectId(categoryId);
+    }
+
+    // While an order is confirmed/shipped, critical content is locked so the
+    // item the buyer paid for cannot change mid-fulfilment. Non-critical
+    // fields (condition, location, category) remain editable.
+    if (
+      listing.status === "active" &&
+      changesCriticalFields(listing, updates) &&
+      (await hasInProgressOrders(listing._id))
+    ) {
+      throw new ConflictError(
+        "This listing has an order in progress, so its title, description, price and photos can't be changed until the order is delivered or cancelled. You can still update the condition, location and category.",
+        { hasInProgressOrders: true },
+      );
     }
 
     const updated = await updateListing(listing, updates as UpdateListingInput);

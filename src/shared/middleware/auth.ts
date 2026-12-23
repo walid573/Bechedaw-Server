@@ -22,6 +22,8 @@ export interface AuthUser {
   role: UserRole;
   sellerStatus: SellerStatus;
   isBanned: boolean;
+  /** Seller-only suspension (absent on legacy profiles = not suspended). */
+  isSellerSuspended?: boolean;
 }
 
 /**
@@ -44,7 +46,13 @@ export function hasRole(user: AuthUser | undefined, ...allowedRoles: UserRole[])
  */
 export function isApprovedSeller(user: AuthUser | undefined): boolean {
   if (!user) return false;
-  return user.role === "seller" && user.sellerStatus === "approved";
+  // A suspended seller keeps buyer access (authenticate still passes) but is
+  // rejected by every seller-only guard.
+  return (
+    user.role === "seller" &&
+    user.sellerStatus === "approved" &&
+    user.isSellerSuspended !== true
+  );
 }
 
 /**
