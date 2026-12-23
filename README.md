@@ -4,6 +4,12 @@ Production backend for **[Bechedaw.com](https://bechedaw.com)** — a community 
 
 This repository contains the **REST API backend only**. It is built with **Express 5 on Bun**, stores all marketplace data in **MongoDB (Mongoose)**, and delegates credential/session management to **BetterAuth** with **JWT bearer authentication** for API clients.
 
+| | |
+|---|---|
+| **Live API** | https://bechedaw-server-omega.vercel.app (health: [`/api/health`](https://bechedaw-server-omega.vercel.app/api/health)) |
+| **Live frontend** | https://bechedaw-client-five.vercel.app |
+| **Test credentials** | Admin `admin@bechedaw.com` · Seller `seller@bechedaw.com` · Buyer `buyer@bechedaw.com` — shared demo password `bechedaw123` (development/demo accounts only; full details in the client README's *Demo Accounts* section) |
+
 ## Table of Contents
 
 1. [Project Overview](#1-project-overview)
@@ -74,6 +80,25 @@ All features below are implemented in the current source code.
 | CORS | `cors` middleware (credential-capable, explicit origin allowlist) |
 | Config | `dotenv` + startup-time Zod environment schema |
 | CI | GitHub Actions — `bunx tsc --noEmit` on push/PR to `main` |
+
+### npm packages used
+
+**Dependencies** (from `package.json`):
+
+| Package | Purpose |
+|---------|---------|
+| `express` 5 | HTTP framework |
+| `mongoose` 9 · `mongodb` 7 | Marketplace data (Mongoose) and BetterAuth's native Mongo adapter |
+| `better-auth` | Authentication, sessions and the JWT/JWKS plugin |
+| `jose` | JWT verification against the cached JWKS |
+| `stripe` | Test-mode Hosted Checkout, refunds and webhook verification |
+| `zod` | Environment schema and route-level validation |
+| `cloudinary` | Listing/avatar/category image storage |
+| `@google/genai` | Google Gemini — primary AI provider |
+| `cors` | Credential-capable CORS with an explicit origin allowlist |
+| `dotenv` | Environment loading |
+
+**Dev/peer:** `@types/bun`, `@types/cors`, `@types/express`, `typescript` (peer). Runtime: Bun (`bun run dev` / `bun run start`).
 
 ## 4. Architecture Overview
 

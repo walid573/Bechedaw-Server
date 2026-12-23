@@ -154,7 +154,14 @@ export async function listAdminReviews(options: {
 
   const ratingCondition = options.rating ? { rating: options.rating } : null;
 
-  const [facetResult] = await Review.aggregate<ReviewFacets>([
+  // The rating summary must always describe the COMPLETE review dataset,
+  // independent of the active rating/search filters — selecting "4 stars"
+  // must never zero out the other ratings' counts. So the distribution is
+  // computed by a separate, unfiltered aggregation (single cheap $facet over
+  // the reviews collection, no lookups), while the filtered pipeline below
+  // keeps owning the paginated rows and the filtered pagination total.
+  const [facetResult, unfilteredFacet] = await Promise.all([
+    Review.aggregate<ReviewFacets>([
     {
       $lookup: {
         from: "users",
@@ -193,32 +200,50 @@ export async function listAdminReviews(options: {
     },
     ...(ratingCondition ? [{ $match: ratingCondition }] : []),
     ...(searchCondition ? [{ $match: searchCondition }] : []),
-    {
-      $facet: {
-        items: [
-          { $sort: sort },
-          { $skip: (options.page - 1) * options.limit },
-          { $limit: options.limit },
-        ],
-        total: [{ $count: "count" }],
-        byRating: [{ $group: { _id: "$rating", count: { $sum: 1 } } }],
+      {
+        $facet: {
+          items: [
+            { $sort: sort },
+            { $skip: (options.page - 1) * options.limit },
+            { $limit: options.limit },
+          ],
+          total: [{ $count: "count" }],
+          byRating: [{ $group: { _id: "$rating", count: { $sum: 1 } } }],
+        },
       },
-    },
+    ]),
+    // Unfiltered: authoritative totals + per-rating distribution.
+    Review.aggregate<ReviewFacets>([
+      {
+        $facet: {
+          total: [{ $count: "count" }],
+          byRating: [{ $group: { _id: "$rating", count: { $sum: 1 } } }],
+        },
+      },
+    ]),
   ]);
 
-  const rows = facetResult?.items ?? [];
-  const total = facetResult?.total[0]?.count ?? 0;
+  // $facet always emits exactly one document per aggregation; its arrays are
+  // empty when there are no matching reviews.
+  const filteredFacet = facetResult?.[0];
+  const unfiltered = unfilteredFacet?.[0];
+
+  const rows = filteredFacet?.items ?? [];
+  // Filtered total drives pagination of the displayed list.
+  const total = filteredFacet?.total[0]?.count ?? 0;
   const totalPages = Math.ceil(total / options.limit);
 
+  // Global summary — authoritative rating distribution for the filter tabs.
+  const globalTotal = unfiltered?.total[0]?.count ?? 0;
   const counts: AdminReviewCounts = {
-    total,
+    total: globalTotal,
     rating1: 0,
     rating2: 0,
     rating3: 0,
     rating4: 0,
     rating5: 0,
   };
-  for (const row of facetResult?.byRating ?? []) {
+  for (const row of unfiltered?.byRating ?? []) {
     if (row._id >= 1 && row._id <= 5) {
       counts[`rating${row._id}` as keyof AdminReviewCounts] = row.count;
     }

@@ -1,4 +1,4 @@
-import type { HydratedDocument, SortOrder } from "mongoose";
+import { default as mongoose, type HydratedDocument, type SortOrder } from "mongoose";
 import { Listing, type ListingDocument } from "../models/listing.ts";
 
 export type ListingDoc = HydratedDocument<ListingDocument>;
@@ -116,6 +116,57 @@ export async function updateListing(
 /** Hard delete guarded by dependency checks performed in the route. */
 export async function deleteListing(listing: ListingDoc): Promise<void> {
   await listing.deleteOne();
+}
+
+/* ------------------------------------------------------------------ */
+/* Reservation indicator                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Which of the given listings currently have a pending order.
+ *
+ * The pending order IS the reservation: a listing stays `active` in its own
+ * lifecycle, but while a `pending` order references it, no second buyer can
+ * start checkout (the `one_pending_order_per_listing` partial unique index on
+ * `orders` is the authoritative protection). When that order is cancelled,
+ * fails, or expires, the pending document disappears and the listing becomes
+ * available again automatically — no denormalised flag to maintain.
+ *
+ * Performance: ONE batched query per page/detail read, served by the
+ * `one_pending_order_per_listing` partial index ({listingId: 1} where
+ * status: "pending"). No per-card queries. Only `listingId` is projected, so
+ * no buyer, amount, or other private order data is ever touched.
+ */
+export async function getReservedListingIds(
+  listingIds: unknown[],
+): Promise<Set<string>> {
+  const db = mongoose.connection.db;
+  if (!db || listingIds.length === 0) return new Set();
+
+  const pending = await db
+    .collection("orders")
+    .find(
+      { listingId: { $in: listingIds }, status: "pending" },
+      { projection: { listingId: 1 } },
+    )
+    .toArray();
+  return new Set(pending.map((order) => String(order.listingId)));
+}
+
+/**
+ * Attaches the derived `isReserved` flag to listing documents/DTOs.
+ * Calculated from actual pending orders — never from client input.
+ */
+export async function attachReservationFlags<
+  T extends { _id: unknown },
+>(docs: T[]): Promise<Array<T & { isReserved: boolean }>> {
+  const reservedIds = await getReservedListingIds(
+    docs.map((doc) => doc._id),
+  );
+  return docs.map((doc) => ({
+    ...doc,
+    isReserved: reservedIds.has(String(doc._id)),
+  }));
 }
 
 /* ------------------------------------------------------------------ */

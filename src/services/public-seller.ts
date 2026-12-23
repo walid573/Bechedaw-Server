@@ -2,6 +2,7 @@ import { Types, type SortOrder } from "mongoose";
 import { Listing } from "../models/listing.ts";
 import { UserProfile } from "../models/user.ts";
 import { NotFoundError } from "../shared/http/errors.ts";
+import { attachReservationFlags } from "./listing.ts";
 
 const LISTING_PLACEHOLDER_IMAGE = "/listing-placeholder.svg";
 
@@ -40,6 +41,8 @@ export interface PublicSellerListingDto {
   imageAlt: string;
   images: string[];
   createdAt: string | null;
+  /** Derived from actual pending orders; never exposes order/buyer data. */
+  isReserved: boolean;
 }
 
 export interface PublicSellerProfilePayload {
@@ -79,6 +82,7 @@ interface PublicListingRecord {
   location?: string | null;
   createdAt?: Date | string;
   categoryId?: { name?: string } | Types.ObjectId | string | null;
+  isReserved?: unknown;
 }
 
 const SORT_MAP: Record<PublicSellerSort, Record<string, SortOrder>> = {
@@ -140,6 +144,7 @@ export function toPublicSellerListingDto(doc: PublicListingRecord): PublicSeller
     imageAlt: title,
     images,
     createdAt: toIso(doc.createdAt),
+    isReserved: doc.isReserved === true,
   };
 }
 
@@ -213,10 +218,14 @@ export async function getPublicSellerProfile(
     activeListings: total,
   };
 
+  // Derived reservation flag for the page's listing cards (one batched
+  // indexed query; no order or buyer details exposed).
+  const docsWithReservation = await attachReservationFlags(docs);
+
   return {
     data: {
       seller,
-      listings: docs.map(toPublicSellerListingDto),
+      listings: docsWithReservation.map(toPublicSellerListingDto),
     },
     meta: buildPaginationMeta(options.page, options.limit, total),
   };

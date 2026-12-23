@@ -16,6 +16,8 @@ import {
   recordListingView,
   updateListing,
   deleteListing,
+  attachReservationFlags,
+  getReservedListingIds,
   type UpdateListingInput,
 } from "../services/listing.ts";
 import { Category } from "../models/category.ts";
@@ -351,12 +353,16 @@ router.get(
       countListings(filter),
     ]);
 
+    // Derived reservation flag (one batched indexed query for the page):
+    // lets other buyers see "Reserved" while a pending order holds the item.
+    const listingsWithReservation = await attachReservationFlags(listings);
+
     const totalPages = Math.ceil(total / limit);
 
     res.json({
       success: true,
       message: "OK",
-      data: listings.map((l) => toSafeListing(l as object)),
+      data: listingsWithReservation.map((l) => toSafeListing(l as object)),
       meta: { page, limit, total, totalPages, hasNext: page < totalPages },
     });
   }),
@@ -377,10 +383,18 @@ router.get(
       // Lets the owner edit form lock critical fields while an order is
       // mid-fulfilment. Boolean only — no order details are exposed.
       const inProgress = await hasInProgressOrders(listing._id);
+      // Derived reservation flag from actual pending orders (single indexed
+      // query). No buyer or order information is exposed alongside it.
+      const reservedIds = await getReservedListingIds([listing._id]);
+      const isReserved = reservedIds.has(String(listing._id));
       res.json({
         success: true,
         message: "OK",
-        data: { ...toSafeListing(listing as object), hasInProgressOrders: inProgress },
+        data: {
+          ...toSafeListing(listing as object),
+          isReserved,
+          hasInProgressOrders: inProgress,
+        },
       });
       return;
     }

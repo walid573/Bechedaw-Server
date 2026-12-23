@@ -56,7 +56,10 @@ export interface AdminPaymentDto {
   amount: number;
   currency: string;
   transactionId: string | null;
+  /** Safe internal reason (e.g. session_expired) — never raw provider text. */
+  failureReason: string | null;
   createdAt: string;
+  updatedAt: string;
   paidAt: string | null;
   failedAt: string | null;
   expiresAt: string | null;
@@ -168,7 +171,9 @@ type LeanPayment = Pick<
   | "providerPaymentIntentId"
   | "providerSessionId"
   | "createdAt"
+  | "updatedAt"
   | "paidAt"
+  | "failureReason"
   | "failedAt"
   | "expiresAt"
   | "requiresManualReview"
@@ -431,7 +436,10 @@ async function hydrateAdminPayments(docs: LeanPayment[]): Promise<AdminPaymentDt
       amount: payment.amount,
       currency: payment.currency,
       transactionId: payment.providerPaymentIntentId ?? payment.providerSessionId ?? null,
+      failureReason: payment.failureReason ?? null,
       createdAt: toIso(payment.createdAt) ?? new Date(0).toISOString(),
+      updatedAt:
+        toIso(payment.updatedAt) ?? toIso(payment.createdAt) ?? new Date(0).toISOString(),
       paidAt: toIso(payment.paidAt),
       failedAt: toIso(payment.failedAt),
       expiresAt: toIso(payment.expiresAt),
