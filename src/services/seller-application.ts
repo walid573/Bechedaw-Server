@@ -243,9 +243,11 @@ export async function getMySellerApplication(
 /**
  * Submits a seller application for an authenticated `user`.
  * - First application: creates the single `pending` document.
- * - Rejected applicant: resets the existing document in place to `pending`,
- *   overwriting previous rejection details (approved policy).
- * - Pending or approved applications are rejected with `409`.
+ * - Rejected applicant, or an approved seller whose access was later revoked
+ *   by an admin demotion: resets the existing document in place to `pending`,
+ *   overwriting previous details (approved policy).
+ * - Pending applications (and currently active approved sellers) are
+ *   rejected with `409`.
  * Also mirrors `users.sellerStatus = pending` in the same transaction.
  */
 export async function submitSellerApplication(
@@ -288,15 +290,30 @@ export async function submitSellerApplication(
       throw new ConflictError("A seller application is already pending review");
     }
     if (existing?.status === "approved") {
-      throw new ConflictError(
-        "Your seller application has already been approved",
-      );
+      // An approved application is historical: an admin may since have demoted
+      // this account (role/sellerStatus no longer seller/approved), revoking
+      // seller access. Only a currently active approved seller is blocked
+      // from reapplying; a demoted account resets the application below.
+      // The fresh profile is re-read inside the transaction because the
+      // caller snapshot (`user`) may predate the promotion/demotion.
+      const freshProfile = await UserProfile.findById(user._id)
+        .select("role sellerStatus")
+        .session(session ?? null)
+        .lean<{ role: string; sellerStatus: string } | null>();
+      if (
+        freshProfile?.role === "seller" ||
+        freshProfile?.sellerStatus === "approved"
+      ) {
+        throw new ConflictError(
+          "Your seller application has already been approved",
+        );
+      }
     }
 
     if (existing) {
-      // Rejected applicant reapplying: reset the single existing document in
-      // place. The `status: "rejected"` guard makes concurrent reapplications
-      // race-safe (only one succeeds).
+      // Rejected applicant (or demoted former seller) reapplying: reset the
+      // single existing document in place. The status guard makes concurrent
+      // reapplications race-safe (only one succeeds).
       const previous = {
         status: existing.status,
         data: existing.data,
@@ -307,7 +324,7 @@ export async function submitSellerApplication(
       };
 
       const updated = await SellerApplication.findOneAndUpdate(
-        { _id: existing._id, status: "rejected" },
+        { _id: existing._id, status: { $in: ["rejected", "approved"] } },
         { $set: resetFields },
         { returnDocument: "after", runValidators: true, session: session ?? null },
       ).lean<SellerApplicationDocument | null>();
