@@ -14,9 +14,11 @@
 import { GoogleGenAI, createPartFromText } from "@google/genai";
 import { env } from "../config/env.ts";
 import {
+  getReservedListingIds,
   listActiveListings,
   type ListingDoc,
 } from "./listing.ts";
+import type { SortOrder } from "mongoose";
 import { Category } from "../models/category.ts";
 import {
   InternalError,
@@ -598,7 +600,7 @@ function buildGuidanceAnswer(intents: ConversationIntentLabel[]): string {
 
 function buildNoMatchAnswer(intents: ConversationIntentLabel[]): string {
   const base =
-    "I couldn't find any active listings matching your request right now.";
+    "I couldn't find matching products currently available on Bechedaw.";
   if (intents.length === 0) return base;
 
   const has = (intent: ConversationIntentLabel) => intents.includes(intent);
@@ -1330,32 +1332,59 @@ export async function retrieveCandidateListings(
     filter.location = buildLocationFilter(filters.location);
   }
 
-  // Sort newest first; limit context size to control token cost.
-  const sort: Record<string, 1 | -1> = { createdAt: -1 };
-  const runQuery = () =>
-    (listingRetrievalOverride ?? listActiveListings)(
+  // Overfetch so reserved listings can be filtered out without under-filling
+  // the context. The sort is derived per call: keyword matches rank by
+  // full-text relevance (text score) instead of recency, so a listing whose
+  // title IS the requested product outranks one that merely mentions the
+  // product word in its description. The filter-only fallback has no $text
+  // clause, so it must fall back to newest-first sorting.
+  const runQuery = (limit: number) => {
+    const sort: Record<string, SortOrder> = filter.$text
+      ? // Runtime-legal MongoDB text-score sort; mongoose's SortOrder type
+        // does not model the $meta shape, so it needs a cast.
+        ({ score: { $meta: "textScore" }, createdAt: -1 } as unknown as Record<string, SortOrder>)
+      : { createdAt: -1 };
+    return (listingRetrievalOverride ?? listActiveListings)(
       filter,
       sort,
       1,
-      MAX_CONTEXT_LISTINGS,
+      limit,
     );
+  };
 
-  let listings = await runQuery();
+  let listings = await runQuery(MAX_CONTEXT_LISTINGS * 3);
   let keywordFallback = false;
 
   // Fallback: full-text search matches literal title/description tokens only,
   // so natural-language product names can yield zero rows even when listings
-  // matching the budget/location/condition filters exist. Retry without the
-  // keyword filter (all other constraints preserved) so the model still
-  // receives real candidates — it is told these may be alternatives only.
-  if (listings.length === 0 && filter.$text) {
+  // matching the category/budget/location/condition filters exist. Retry
+  // without the keyword filter (all other constraints — including the detected
+  // category — preserved) so the model still receives real candidates from
+  // the requested category; it is told these may be alternatives only.
+  // Without a detected category the fallback candidates would be unrelated
+  // newest listings of any category — exactly how irrelevant products (e.g. a
+  // screwdriver set for a phone request) used to leak in — so a keyword
+  // miss with no category scope stays a truthful no-match instead.
+  if (listings.length === 0 && filter.$text && filters.category) {
     delete filter.$text;
     keywordFallback = true;
-    listings = await runQuery();
+    listings = await runQuery(MAX_CONTEXT_LISTINGS * 3);
   }
 
+  // Reserved listings stay `active` but hold a pending order, so they are not
+  // available to buy and must never be recommended. Filter them out of the
+  // trusted candidates using the shared reservation helper.
+  const reservedIds = await getReservedListingIds(
+    (listings as RawListingRecord[]).map((listing) => listing._id),
+  );
+  const available = (listings as RawListingRecord[]).filter(
+    (listing) => !reservedIds.has(String(listing._id)),
+  );
+
   return {
-    items: (listings as RawListingRecord[]).map(toListingContextItem),
+    items: available
+      .slice(0, MAX_CONTEXT_LISTINGS)
+      .map(toListingContextItem),
     keywordFallback,
   };
 }
@@ -1499,6 +1528,174 @@ const SYNONYM_GROUPS: ReadonlyArray<readonly string[]> = [
   ["sofa", "couch"],
   ["table", "desk"],
 ];
+
+/* ------------------------------------------------------------------ */
+/* Category detection                                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Maps common user product words to the slug/name fragments of the category
+ * they belong to. Fragments are resolved against the live Category collection
+ * (slug segments and name words) — no category IDs or names are hardcoded, so
+ * added/renamed categories keep working. Only user expressions that cannot
+ * match a category word directly (e.g. "laptop" vs the "computers-accessories"
+ * slug) need an entry here; "phone" already matches "mobile-phones-tablets".
+ */
+const CATEGORY_TOKEN_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  iphone: ["mobile", "phone", "tablet"],
+  android: ["mobile", "phone", "tablet"],
+  galaxy: ["mobile", "phone", "tablet"],
+  smartphone: ["mobile", "phone", "tablet"],
+  cellphone: ["mobile", "phone", "tablet"],
+  laptop: ["computer", "laptop", "notebook"],
+  notebook: ["computer", "laptop", "notebook"],
+  macbook: ["computer", "laptop", "notebook"],
+  thinkpad: ["computer", "laptop", "notebook"],
+  desktop: ["computer"],
+  pc: ["computer"],
+  ipad: ["tablet", "mobile", "phone"],
+  tablet: ["tablet", "mobile", "phone"],
+  headphone: ["headphone", "headset", "earphone", "audio", "electronic"],
+  earphone: ["earphone", "headphone", "headset", "audio", "electronic"],
+  earbud: ["earphone", "headphone", "headset", "audio", "electronic"],
+  airpods: ["earphone", "headphone", "headset", "audio", "electronic"],
+  headset: ["headset", "headphone", "earphone", "audio", "electronic"],
+  television: ["television", "tv", "electronic"],
+  tv: ["television", "tv", "electronic"],
+  monitor: ["monitor", "computer", "electronic"],
+  camera: ["camera", "electronic"],
+  fridge: ["appliance", "home", "kitchen"],
+  refrigerator: ["appliance", "home", "kitchen"],
+  microwave: ["appliance", "home", "kitchen"],
+  oven: ["appliance", "home", "kitchen"],
+  blender: ["appliance", "home", "kitchen"],
+  sofa: ["sofa", "couch", "furniture", "home", "living"],
+  couch: ["sofa", "couch", "furniture", "home", "living"],
+  desk: ["desk", "table", "furniture", "home"],
+  chair: ["chair", "furniture", "home"],
+  bed: ["bed", "furniture", "home"],
+  mattress: ["mattress", "bed", "furniture", "home"],
+  wardrobe: ["wardrobe", "furniture", "home"],
+  bookshelf: ["shelf", "furniture", "home"],
+  book: ["book", "education"],
+  textbook: ["book", "education"],
+  novel: ["book", "education"],
+  bicycle: ["bicycle", "bike", "cycle", "vehicle", "sport"],
+  bike: ["bike", "bicycle", "cycle", "vehicle", "motor", "sport"],
+  motorcycle: ["motor", "vehicle", "bike", "scooter"],
+  scooter: ["scooter", "motor", "vehicle", "bike"],
+  car: ["car", "vehicle", "automobile"],
+  football: ["football", "soccer", "sport", "outdoor"],
+  cricket: ["cricket", "sport", "outdoor"],
+  shirt: ["fashion", "clothing", "apparel"],
+  pant: ["fashion", "clothing", "apparel"],
+  shoe: ["shoe", "footwear", "fashion"],
+  sneaker: ["sneaker", "shoe", "footwear", "fashion"],
+  dress: ["dress", "fashion", "clothing"],
+  jacket: ["jacket", "fashion", "clothing"],
+  watch: ["watch", "fashion"],
+  game: ["game", "gaming", "console", "toy"],
+  console: ["console", "gaming", "game"],
+  playstation: ["console", "gaming", "game"],
+  xbox: ["console", "gaming", "game"],
+  toy: ["toy", "kid", "baby"],
+  guitar: ["guitar", "musical", "instrument"],
+  drum: ["drum", "musical", "instrument"],
+  keyboard: ["keyboard", "computer"],
+  mouse: ["mouse", "computer"],
+  makeup: ["beauty", "cosmetic", "personal", "care"],
+  perfume: ["beauty", "cosmetic", "personal", "care"],
+  pet: ["pet"],
+  dog: ["pet"],
+  cat: ["pet"],
+  tool: ["tool", "hardware"],
+  drill: ["tool", "hardware"],
+};
+
+/**
+ * Normalise a word for category matching on both sides (category slug/name
+ * words are pluralised: "computers" → "computer", "accessories" →
+ * "accessory", "electronics" → "electronic").
+ */
+function normalizeCategoryWord(word: string): string {
+  const w = word.toLowerCase();
+  if (w.length > 4 && w.endsWith("ies")) return `${w.slice(0, -3)}y`;
+  if (
+    w.length > 3 &&
+    w.endsWith("s") &&
+    !w.endsWith("ss") &&
+    !w.endsWith("us") &&
+    !w.endsWith("is")
+  ) {
+    return w.slice(0, -1);
+  }
+  return w;
+}
+
+/**
+ * Detect the product category a shopping message is about, resolved against
+ * the live Category collection (slug segments + name words, plus a small
+ * alias table for common user expressions like phone/mobile/smartphone and
+ * laptop/notebook). Returns the category slug to filter retrieval by, or
+ * undefined when no category is confidently identified — the request then
+ * relies on keyword search alone. Never hardcodes category IDs.
+ */
+export async function detectCategorySlug(
+  message: string,
+): Promise<string | undefined> {
+  const tokens = message
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0980-\u09FF\s'-]/g, " ")
+    .split(/\s+/)
+    .map((token) => token.replace(/^['-]+|['-]+$/g, ""))
+    .filter((token) => token.length > 1 && !SEARCH_STOPWORDS.has(token))
+    .map(singularizeToken);
+
+  if (tokens.length === 0) return undefined;
+
+  const categories = (await Category.find({ isActive: { $ne: false } })
+    .select("name slug")
+    .lean()) as Array<{ name?: string; slug?: string }>;
+  if (categories.length === 0) return undefined;
+
+  const categoryWords = categories
+    .filter((category) => typeof category.slug === "string" && category.slug)
+    .map((category) => ({
+      slug: category.slug as string,
+      words: new Set(
+        `${category.slug ?? ""} ${(category.name ?? "").toLowerCase()}`
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean)
+          .map(normalizeCategoryWord),
+      ),
+    }));
+
+  let best: { slug: string; score: number } | undefined;
+  const seenTokens = new Set<string>();
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (!token || seenTokens.has(token)) continue;
+    seenTokens.add(token);
+
+    for (const { slug, words } of categoryWords) {
+      // Direct category-word matches outweigh alias matches; earlier
+      // tokens in the message win ties so "phone or laptop" stays phone.
+      const direct = words.has(normalizeCategoryWord(token));
+      const aliasMatch =
+        !direct &&
+        (CATEGORY_TOKEN_ALIASES[token] ?? []).some((fragment) =>
+          words.has(normalizeCategoryWord(fragment)),
+        );
+      if (!direct && !aliasMatch) continue;
+
+      const score = (direct ? 300 : 200) - index;
+      if (!best || score > best.score) best = { slug, score };
+    }
+  }
+
+  return best?.slug;
+}
 
 /**
  * Conservative singularisation so plural product words ("headphones",
@@ -1843,7 +2040,7 @@ function buildListingContext(
   );
 
   const fallbackNote = keywordFallback
-    ? "\nNOTE: The user's product words did not match any listing title or description. The listings above match the user's budget, location and/or condition filters only, and may not include the requested product. Say plainly when there is no exact match and present these listings strictly as alternatives.\n"
+    ? "\nNOTE: The user's product words did not match any listing title or description. The listings above match the user's category, budget, location and/or condition filters only, and may not include the requested product. Say plainly when there is no exact match and present these listings strictly as same-category alternatives — never unrelated products.\n"
     : "";
 
   return `\n\nAvailable active listings (reference these IDs only):\n${lines.join("\n")}\n${fallbackNote}`;
@@ -1908,7 +2105,14 @@ export async function handleAssistantRequest(
     : null;
 
   // 1. Infer search intent and retrieve active listings (reuse existing service).
-  const filters = extractSearchTerms(intent.shoppingText || message);
+  const shoppingMessage = intent.shoppingText || message;
+  const filters = extractSearchTerms(shoppingMessage);
+  // Detect the requested product category against the live Category
+  // collection (phone/mobile → the mobile-phones category, laptop/notebook →
+  // computers, …). Retrieval is then scoped to that category so unrelated
+  // products can never enter the model's context.
+  const categorySlug = await detectCategorySlug(shoppingMessage);
+  if (categorySlug) filters.category = categorySlug;
   const candidates = await retrieveCandidateListings(filters);
   const contextListings = candidates.items;
 
@@ -1962,6 +2166,16 @@ MATCH HONESTY (important):
   user asked for an iPhone but the context holds other phones within budget),
   say plainly that no exact match exists, then present the closest listings as
   ALTERNATIVE options — never present them as the requested product.
+- The context above is already filtered from the live database. Do NOT
+  recommend accessories, tools, spare parts, cases, or other unrelated
+  products as substitutes for the requested product category (for example,
+  never offer a screwdriver set for a phone request).
+- If the context contains no listing of the requested product type or
+  category, reply with exactly: "I couldn't find matching products currently
+  available on Bechedaw." and briefly suggest what to try instead. Never
+  present unrelated listings as recommendations.
+- Format the answer for a compact chat bubble: short paragraphs and simple
+  bullet or numbered lists. Do not use markdown tables or headings.
 - Respect the user's stated budget strictly. If a listing in the context
   costs more than the user's stated maximum (or below a stated minimum),
   never recommend it as fulfilling the budget; mention it at most as a
