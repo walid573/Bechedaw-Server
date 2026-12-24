@@ -35,6 +35,7 @@ const listingsQuerySchema = z.object({
 
 const ordersQuerySchema = z.object({
   status: z.enum(ORDER_STATUSES).optional(),
+  search: z.string().trim().max(100).optional(),
   ...paginationFields,
 });
 
@@ -147,7 +148,7 @@ router.get(
   }),
 );
 
-// GET /api/v1/sellers/me/orders?status=&page=&limit=
+// GET /api/v1/sellers/me/orders?status=&search=&page=&limit=
 router.get(
   "/orders",
   validate({ query: ordersQuerySchema }),
@@ -156,6 +157,7 @@ router.get(
     const query = req.validatedQuery as z.infer<typeof ordersQuerySchema>;
     const { data, meta } = await getSellerOrders(user, {
       status: query.status as OrderStatus | undefined,
+      search: query.search,
       page: query.page,
       limit: query.limit,
     });

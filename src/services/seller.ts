@@ -1,7 +1,7 @@
 import { Types } from "mongoose";
 import { Category } from "../models/category.ts";
 import { Listing, type ListingDocument } from "../models/listing.ts";
-import { Order, type OrderDocument, type OrderStatus } from "../models/order.ts";
+import { Order, ORDER_STATUSES, type OrderDocument, type OrderStatus } from "../models/order.ts";
 import { Payment, type PaymentStatus } from "../models/payment.ts";
 import { UserProfile, type SellerStatus } from "../models/user.ts";
 import { NotFoundError } from "../shared/http/errors.ts";
@@ -187,6 +187,16 @@ export interface PaginationMeta {
 function buildPaginationMeta(page: number, limit: number, total: number): PaginationMeta {
   const totalPages = Math.max(1, Math.ceil(total / limit));
   return { page, limit, total, totalPages, hasNext: page < totalPages };
+}
+
+/** Pagination meta for seller orders, plus unfiltered status counts/earned. */
+export interface SellerOrdersMeta extends PaginationMeta {
+  counts: Record<OrderStatus, number>;
+  earned: number;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function toIso(value: Date | string | null | undefined): string | null {
@@ -586,23 +596,81 @@ export async function getSellerListings(
  */
 export async function getSellerOrders(
   user: AuthUser,
-  options: { status?: OrderStatus; page: number; limit: number },
-): Promise<{ data: SellerOrdersPayload; meta: PaginationMeta }> {
+  options: { status?: OrderStatus; search?: string; page: number; limit: number },
+): Promise<{ data: SellerOrdersPayload; meta: SellerOrdersMeta }> {
   const sellerId = new Types.ObjectId(user._id);
   await expireStalePendingOrders({ sellerId });
   const filter: Record<string, unknown> = { sellerId };
   if (options.status) filter.status = options.status;
 
+  // Search mirrors the dashboard's client-side matcher (order number,
+  // listing title/category, buyer name) without widening seller scope.
+  const search = options.search?.trim();
+  if (search) {
+    const pattern = new RegExp(escapeRegExp(search), "i");
+    const [titleListings, matchingCategories, matchingBuyers] = await Promise.all([
+      Listing.find({ sellerId, title: pattern }).select("_id").lean(),
+      Category.find({ name: pattern }).select("_id").lean<{ _id: Types.ObjectId }[]>(),
+      UserProfile.find({ name: pattern }).select("_id").lean<{ _id: Types.ObjectId }[]>(),
+    ]);
+    const byCategory = matchingCategories.length
+      ? await Listing.find({
+          sellerId,
+          categoryId: { $in: matchingCategories.map((c) => c._id) },
+        })
+          .select("_id")
+          .lean<{ _id: Types.ObjectId }[]>()
+      : [];
+    filter.$or = [
+      { orderNumber: pattern },
+      {
+        listingId: {
+          $in: [...titleListings, ...byCategory].map((listing) => listing._id),
+        },
+      },
+      { buyerId: { $in: matchingBuyers.map((buyer) => buyer._id) } },
+    ];
+  }
+
   const skip = (options.page - 1) * options.limit;
-  const [profile, total, docs] = await Promise.all([
+  const [profile, total, docs, statusRows] = await Promise.all([
     buildSellerProfile(user),
     Order.countDocuments(filter),
     Order.find(filter)
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .skip(skip)
       .limit(options.limit)
       .lean(),
+    // Tab counts and earned total span ALL of the seller's orders, ignoring
+    // the active status/search filters (same semantics as before).
+    Order.aggregate<{ _id: OrderStatus; count: number; earned: number }>([
+      { $match: { sellerId } },
+      {
+        $group: {
+          _id: "$status",
+          count: { $sum: 1 },
+          earned: {
+            $sum: {
+              $cond: [
+                { $in: ["$status", ["confirmed", "shipped", "delivered"]] },
+                "$amount",
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ]),
   ]);
+
+  const counts = Object.fromEntries(
+    ORDER_STATUSES.map((status) => [status, 0]),
+  ) as Record<OrderStatus, number>;
+  let earned = 0;
+  for (const row of statusRows) {
+    if (row._id in counts) counts[row._id] = row.count;
+    earned += row.earned;
+  }
 
   const listingDocs = await Listing.find({
     _id: { $in: uniqueIds(docs.map((order) => order.listingId)) },
@@ -681,6 +749,6 @@ export async function getSellerOrders(
 
   return {
     data: { profile, orders },
-    meta: buildPaginationMeta(options.page, options.limit, total),
+    meta: { ...buildPaginationMeta(options.page, options.limit, total), counts, earned },
   };
 }
